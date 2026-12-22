@@ -4,7 +4,7 @@ A minimal, offline-first word transformation game. Change exactly one letter per
 
 ## Play
 
-The planned GitHub Pages URL is **https://mahoukan.github.io/worddrift/**. In the repository's Settings → Pages, set the publishing source to **GitHub Actions**, then run the Deploy Worddrift workflow if necessary.
+The GitHub Pages URL is **https://mahoukan.github.io/worddrift/**. In the repository's Settings → Pages, set the publishing source to **GitHub Actions**, then run the Deploy Worddrift workflow if necessary.
 
 ## Development
 
@@ -27,7 +27,7 @@ The production build generates the dictionary and puzzle graph from a pinned Wor
 - Time trials with local, settings-specific leaderboards.
 - Local pass & play: score match, speed race and alternating duel.
 - Word definitions, hints, undo, shortest-route review, scoring and basic statistics.
-- Responsive layout, light/dark/system themes, IndexedDB progress with local storage fallback, manual JSON backup and offline cache.
+- Editorial, typography-led responsive layout with selectable lowercase letters, light/dark/system themes, IndexedDB progress with local storage fallback, manual JSON backup and offline cache.
 
 ## Dictionary and scoring
 
