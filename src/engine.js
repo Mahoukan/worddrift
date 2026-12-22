@@ -1,5 +1,6 @@
 export const LEVELS = ['Easy','Medium','Hard','Expert','Master'];
 export const RANGES = [[2,3],[4,5],[6,7],[8,10],[10,16]];
+export const TYPICAL_LENGTHS = [[3,4],[4,5],[4,6],[5,7],[5,8]];
 export function distance(a,b) {
   if (a.length!==b.length) return Infinity;
   let n=0;for(let i=0;i<a.length;i++) if(a[i]!==b[i]) n++;
@@ -38,14 +39,16 @@ export function localDate(d=new Date()){const y=d.getFullYear(),m=String(d.getMo
 export function timeText(seconds){const s=Math.max(0,Math.floor(seconds));return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');}
 export function pickPuzzle(data,level,length='auto',recent=[],random=Math.random){
   const list=data.pools[level]||[];
-  const candidate=list.filter(p=>length==='auto'||String(p.length)===String(length));
+  const [lo,hi]=TYPICAL_LENGTHS[level]||[3,8];
+  let candidate=list.filter(p=>length==='auto'?(p.length>=lo&&p.length<=hi):String(p.length)===String(length));
+  if(length==='auto'&&!candidate.length)candidate=list;
   const preferred=candidate.filter(p=>!recent.includes(p.id));
   const available=preferred.length?preferred:candidate;
   return available.length?available[Math.floor(random()*available.length)]:null;
 }
 export function dailyPuzzle(data,date,level){
   const id=data.daily?.[date]?.[level];
-  return data.pools[level]?.find(p=>p.id===id)||null;
+  return data.dailyArchive?.[id]||data.pools[level]?.find(p=>p.id===id)||null;
 }
 export function getDailyStreak(records,today=localDate(),level=null,all=false){
   const days=new Map();
@@ -119,4 +122,17 @@ export function matchWinner(style,totals){
     style==='speed'?b.solved-a.solved||a.seconds-b.seconds||a.moves-b.moves:
     b.points-a.points||b.solved-a.solved||a.seconds-b.seconds;
   return cmp===0?null:cmp<0?0:1;
+}
+
+// Existing progress stores spelling, not vertex IDs. Recheck the full accepted
+// ladder when changing dictionaries, never continue through a removed word.
+export function migratePuzzle(data,puzzle,history=[]){
+  if(!puzzle)return null;
+  const graph=data.graphs[puzzle.length];if(!graph)return null;
+  const lookup=makeLookup(graph);
+  if(!lookup.has(puzzle.start)||!lookup.has(puzzle.target)||history.some((w,i)=>!lookup.has(w)||(i>0&&distance(history[i-1],w)!==1)))return null;
+  if(puzzle.dictionary===data.version)return puzzle;
+  const optimal=bfs(graph.edges,lookup.get(puzzle.start)).dist[lookup.get(puzzle.target)];
+  if(optimal<0)return null;
+  return {...puzzle,dictionary:data.version,optimal,reference:Math.max(puzzle.reference,optimal)};
 }

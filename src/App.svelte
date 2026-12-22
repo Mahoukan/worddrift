@@ -1,9 +1,9 @@
 <script>
 import { onMount } from 'svelte';
-import { LEVELS, distance, route, makeLookup, validateMove, rating, score, pickPuzzle, dailyPuzzle, localDate, timeText, getDailyStreak, pointsForScore, pointsForRecord, emptySeries, addToSeries, restoreSeries, trialPoints, compareTrials, matchTotals, matchWinner } from './engine.js';
+import { LEVELS, distance, route, makeLookup, validateMove, rating, score, pickPuzzle, dailyPuzzle, localDate, timeText, getDailyStreak, pointsForScore, pointsForRecord, emptySeries, addToSeries, restoreSeries, trialPoints, compareTrials, matchTotals, matchWinner, migratePuzzle } from './engine.js';
 import { loadState,saveState } from './storage.js';
 
-let data=null, defs=null, lookup={}, screen='menu', loading=true, error='', saveError='', offlineReady=false;
+let data=null, defs=null, lookup={}, screen='menu', loading=true, error='', saveError='', dictionaryNotice='', offlineReady=false;
 let today=localDate(), now=Date.now(), settings={theme:'system',keyboard:true,history:false}, records=[], session=null, match=null, trial=null, endlessResult=null;
 let selected=0, chosenLength='auto', endlessStyle='fixed', duration=120, matchStyle='score', matchRounds=3, player1='Player 1',player2='Player 2';
 let current='',draft='',cursor=0,feedback='',historyOpen=false,result=null,review=null, archiveDate=today, setupMode='endless', pending=null,confirmText='';
@@ -11,6 +11,7 @@ let recent=[], installPrompt=null;
 const keyRows=['QWERTYUIOP','ASDFGHJKL','ZXCVBNM'];
 const modes=[{id:'endless',title:'Endless',desc:'Untimed puzzles'},{id:'trial',title:'Time trial',desc:'Solve against the clock'},{id:'pass',title:'Pass & play',desc:'Two players, one device'}];
 $: graph=session&&data?data.graphs[session.puzzle.length]:null;
+$: reviewPath=review&&data?optimal(review.puzzle):[];
 $: definition=graph&&defs&&current?defs[session.puzzle.length]?.[lookup[session.puzzle.length]?.get(current)]?.[0]:null;
 $: elapsed=session?Math.max(0,Math.floor(((session.ended||now)-session.started)/1000)):0;
 $: remaining=trial?Math.max(0,Math.ceil((trial.deadline-now)/1000)):0;
@@ -25,7 +26,18 @@ function loadProgress(s){
  if(trial)trial={...trial,totalPoints:trialPoints(trial,records)};
  if(session?.mode==='endless')session={...session,series:restoreSeries(session,records)};
  if(match&&!match.rounds)match={...match,rounds:[],roundCount:1,round:1,level:match.puzzle.difficulty,lengthChoice:match.puzzle.length,results:(match.results||[]).map((r,i)=>({...r,player:r.player??i}))};
- if(session&&!lookup[session.puzzle.length]?.has(session.history.at(-1)))session=null;
+ dictionaryNotice='';
+ let updated=session?migratePuzzle(data,session.puzzle,session.history):null;
+ let updatedMatch=match&&!match.between?migratePuzzle(data,match.puzzle,match.results?.[0]?.history||[]):null;
+ if((session&&!updated)||(match&&!match.between&&!updatedMatch)){
+  if(trial)records=[{...trial,mode:'trial-summary',id:'trial-interrupted-'+Date.now(),date:localDate(),interrupted:true},...records];
+  if(match?.results?.length)records=[...match.results,...records];
+  session=null;trial=null;match=null;
+  dictionaryNotice='An unfinished puzzle contained a word removed by the updated dictionary. Completed results are saved; start a new puzzle.';
+ }else{
+  if(updated)session={...session,puzzle:updated};
+  if(updatedMatch)match={...match,puzzle:updatedMatch};
+ }
 }
 function persist(){saveState(snapshot()).catch(()=>saveError='Progress could not be saved on this device.');}
 function hydrateGame(){if(!session)return;current=session.history.at(-1);draft=current;cursor=0;historyOpen=settings.history;feedback='';}
@@ -34,9 +46,9 @@ onMount(()=>{
  (async()=>{try{
   const base=new URL(import.meta.env.BASE_URL,document.baseURI);
   const [g,d,s]=await Promise.all([fetch(new URL('data/graph.json',base)).then(r=>{if(!r.ok)throw Error('Dictionary unavailable');return r.json();}),fetch(new URL('data/definitions.json',base)).then(r=>{if(!r.ok)throw Error('Definitions unavailable');return r.json();}),loadState()]);
-  if(!alive)return;data=g;defs=d;for(const [len,g] of Object.entries(data.graphs))lookup[len]=makeLookup(g);
+  if(!alive)return;if(g.version!==d.version)throw Error('Dictionary files are updating. Please try again.');data=g;defs=d;for(const [len,g] of Object.entries(data.graphs))lookup[len]=makeLookup(g);
   if(s)loadProgress(s);
-  hydrateGame();loading=false;
+  hydrateGame();loading=false;if(dictionaryNotice)persist();
   if(trial&&trial.deadline<=Date.now())finishTrial();
   if('serviceWorker' in navigator)navigator.serviceWorker.ready.then(()=>{offlineReady=true;});
  }catch(e){error=e.message;loading=false;}})();
@@ -109,7 +121,7 @@ function submit(){
 }
 function undo(){if(!session||session.duel||session.history.length<=1)return;session={...session,history:session.history.slice(0,-1)};current=session.history.at(-1);draft=current;cursor=0;feedback='Move undone. Its cost still counts.';persist();}
 function hint(){if(!graph||session.mode==='trial'||session.duel||(session.mode==='pass'&&match?.style==='speed'))return;const ids=route(graph.edges,lookup[session.puzzle.length].get(current),lookup[session.puzzle.length].get(session.puzzle.target));if(!ids||ids.length<2){feedback='No route available.';return;}session={...session,hints:session.hints+1};feedback='Try '+graph.words[ids[1]].toLowerCase()+'.';persist();}
-function optimal(p){const g=data.graphs[p.length],l=lookup[p.length];return (route(g.edges,l.get(p.start),l.get(p.target))||[]).map(i=>g.words[i]);}
+function optimal(p){const g=data.graphs[p.length],l=lookup[p.length];if(!g||!l?.has(p.start)||!l.has(p.target))return [];return (route(g.edges,l.get(p.start),l.get(p.target))||[]).map(i=>g.words[i]);}
 function record(solved,reason=''){
  const p=session.puzzle;const r={id:Date.now()+'-'+Math.random().toString(36).slice(2,8),mode:session.mode,puzzle:p,history:[...session.history],moves:session.moves,hints:session.hints,seconds:Math.floor((Date.now()-session.started)/1000),score:score(session.moves,session.hints,p),solved,date:session.date||today,official:!!session.official,countsForStreak:!!session.official&&session.date===localDate(),reason,style:session.style,lengthChoice:session.lengthChoice,round:session.round??match?.round,player:session.player};
  r.points=pointsForRecord(r);
@@ -192,7 +204,7 @@ function changeSetting(name,value){settings={...settings,[name]:value};persist()
 function downloadBackup(){const blob=new Blob([JSON.stringify({version:1,...snapshot()},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='worddrift-backup-'+today+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 async function restoreBackup(e){try{const obj=JSON.parse(await e.target.files?.[0]?.text());if(obj.version!==1||!Array.isArray(obj.records)||!obj.settings)throw Error();ask('Replace local progress with this backup?',()=>{loadProgress(obj);hydrateGame();persist();feedback='Backup restored.';});}catch{feedback='This is not a valid Worddrift backup.';}e.target.value='';}
 async function install(){if(installPrompt){await installPrompt.prompt();installPrompt=null;}else feedback='Open your browser menu and choose Install app or Add to Home Screen.';}
-function trialGroups(){const groups=new Map();for(const r of records.filter(r=>r.mode==='trial-summary'&&r.totalPoints!==null)){const key=LEVELS[r.level]+' · '+r.duration/60+'m · '+(r.lengthChoice==='auto'?'Any length':r.lengthChoice+' letters');if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r);}return [...groups].map(([label,rows])=>({label,rows:rows.sort(compareTrials).slice(0,5)}));}
+function trialGroups(){const groups=new Map();for(const r of records.filter(r=>r.mode==='trial-summary'&&!r.interrupted&&r.totalPoints!==null)){const key=LEVELS[r.level]+' · '+r.duration/60+'m · '+(r.lengthChoice==='auto'?'Any length':r.lengthChoice+' letters');if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r);}return [...groups].map(([label,rows])=>({label,rows:rows.sort(compareTrials).slice(0,5)}));}
 </script>
 
 <svelte:window onkeydown={keydown}/>
@@ -236,7 +248,7 @@ function trialGroups(){const groups=new Map();for(const r of records.filter(r=>r
  <div class="word-section"><span class="word-label">Target</span><div class="target-word" style="--n:{session.puzzle.length}">{session.puzzle.target.toLowerCase()}</div></div>
  <div class="drift-line" aria-hidden="true">↓</div>
  <div class="word-section"><span class="word-label">Current word</span><div class="word-editor" style="--n:{session.puzzle.length}" role="group" aria-label="Edit one letter">{#each draft.split('') as char,i}<button aria-label={'Letter '+(i+1)+': '+char} aria-pressed={cursor===i} class="letter" class:selected={cursor===i} class:changed={char!==current[i]} onclick={()=>selectTile(i)}>{char.toLowerCase()}</button>{/each}</div></div>
- <div class="definition">{#if draft!==current}<span class="accepted-label">{current.toLowerCase()} · </span>{/if}{#if definition}<span class="part">{definition.pos}</span><p>{definition.text}</p>{:else}<p>Definition unavailable.</p>{/if}</div>
+ <div class="definition">{#if draft!==current}<span class="accepted-label">{current.toLowerCase()} · </span>{/if}{#if definition}<span class="part">{definition.pos}</span><p>{definition.text}</p>{:else}<p>No offline definition available.</p>{/if}</div>
  <div class="game-meta"><span>{session.moves} {session.moves===1?'move':'moves'}{session.hints?' + '+session.hints+(session.hints===1?' hint':' hints'):''}</span><span>Goal <strong>{session.puzzle.reference+2}</strong></span>{#if trial}<span>{trial.solved} solved{trial.totalPoints===null?'':' · '+trial.totalPoints+' pts'}</span>{:else if session.mode==='endless'&&session.series?.played}<span>{session.series.points} pts</span>{/if}</div>
  <div class="game-actions"><button class="secondary" disabled={session.history.length<=1||session.duel} onclick={undo}>Undo</button><button class="primary submit" onclick={submit}>Submit word</button><button class="secondary" disabled={session.mode==='trial'||session.duel||(session.mode==='pass'&&match?.style==='speed')} onclick={hint}>Hint</button></div>
  <div class="feedback" role="status">{feedback||'Select a letter to change.'}</div>
@@ -248,7 +260,7 @@ function trialGroups(){const groups=new Map();for(const r of records.filter(r=>r
  {#if result.mode==='endless'}{#if result.series}<div class="series-summary"><h2>{result.series.partial?'Session (available results)':'Session'}</h2><div class="series-stats"><span><strong>{result.series.points}</strong> points</span><span><strong>{result.series.solved}</strong> solved</span><span><strong>{(result.series.points/Math.max(1,result.series.played)).toFixed(1)}</strong> avg/puzzle</span>{#if result.series.skips}<span><strong>{result.series.skips}</strong> skipped</span>{/if}</div></div>{/if}<button class="primary" onclick={advanceEndless}>Next puzzle →</button>{:else}<button class="primary" onclick={menu}>Back to home</button>{/if}
  <div class="button-row"><button class="secondary" onclick={()=>openReview(result)}>Review route</button><button class="secondary" onclick={shareResult}>Share result</button></div>{#if result.mode==='endless'}<button class="textbutton end-session" onclick={()=>{endlessResult=null;menu();}}>End session</button>{/if}</section>
 {:else if screen==='review'&&review}
- <button class="back" onclick={()=>navigate(result===review?'results':'stats')}>← Back</button><h1 class="page-title">Puzzle review</h1><p class="muted">{review.puzzle.start.toLowerCase()} → {review.puzzle.target.toLowerCase()}</p><div class="review-grid"><section class="panel"><h2>Your route</h2><ol class="route-list">{#each review.history as w,i}<li>{#each w.toLowerCase().split('') as letter,j}<span class:route-change={i>0&&w[j]!==review.history[i-1][j]}>{letter}</span>{/each}</li>{/each}</ol></section><section class="panel"><h2>Shortest route</h2><p class="muted">{review.puzzle.optimal} moves</p><ol class="route-list">{#each optimal(review.puzzle) as w}<li>{w.toLowerCase()}</li>{/each}</ol></section></div>
+ <button class="back" onclick={()=>navigate(result===review?'results':'stats')}>← Back</button><h1 class="page-title">Puzzle review</h1><p class="muted">{review.puzzle.start.toLowerCase()} → {review.puzzle.target.toLowerCase()}</p><div class="review-grid"><section class="panel"><h2>Your route</h2><ol class="route-list">{#each review.history as w,i}<li>{#each w.toLowerCase().split('') as letter,j}<span class:route-change={i>0&&w[j]!==review.history[i-1][j]}>{letter}</span>{/each}</li>{/each}</ol></section><section class="panel"><h2>Shortest route</h2>{#if reviewPath.length}<p class="muted">{reviewPath.length-1} moves{reviewPath.length-1!==review.puzzle.optimal?' · Current dictionary':''}</p><ol class="route-list">{#each reviewPath as w}<li>{w.toLowerCase()}</li>{/each}</ol>{:else}<p class="muted">No route in the current dictionary.</p>{/if}</section></div>
 {:else if screen==='handover'&&match}
  <section class="result-page"><p class="eyebrow">PASS & PLAY</p><h1>Pass the device.</h1><p class="muted">{match.players[match.turn]}, it's your turn.{match.style==='duel'?'':' Your opponent’s route stays hidden until you both finish.'}</p><button class="primary" onclick={handover}>I'm ready →</button><button class="textbutton" onclick={menu}>Home</button></section>
 {:else if screen==='roundResult'&&match}
@@ -266,12 +278,13 @@ function trialGroups(){const groups=new Map();for(const r of records.filter(r=>r
  <section class="panel"><h2>Recent puzzles</h2>{#each records.filter(r=>r.puzzle&&r.history).slice(0,20) as r}<button class="list-row full" onclick={()=>openReview(r)}><span>{r.puzzle.start.toLowerCase()} → {r.puzzle.target.toLowerCase()}<small>{LEVELS[r.puzzle.difficulty]} · {r.date}</small></span><strong>{r.solved?rating(r.score):'Unsolved'} ›</strong></button>{:else}<p class="muted">Complete a puzzle to see it here.</p>{/each}</section>
 {:else if screen==='settings'}
  <button class="back" onclick={menu}>← Home</button><h1 class="page-title">Settings</h1><section class="panel config"><h2>Appearance</h2><label class="field">Theme <select value={settings.theme} onchange={e=>changeSetting('theme',e.target.value)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><label class="toggle">On-screen keyboard <input type="checkbox" checked={settings.keyboard} onchange={e=>changeSetting('keyboard',e.target.checked)}/></label><label class="toggle">Expand history in game <input type="checkbox" checked={settings.history} onchange={e=>changeSetting('history',e.target.checked)}/></label></section>
- <section class="panel config"><h2>Progress & backup</h2><p class="muted">Progress is saved on this device. Google Drive sync is planned; manual backup is available now.</p><button class="secondary" onclick={downloadBackup}>Export backup</button><label class="secondary file-button">Import backup<input type="file" accept=".json,application/json" onchange={restoreBackup}/></label><button class="secondary" onclick={install}>{installPrompt?'Install Worddrift':'Add to home screen'}</button><button class="textbutton danger" onclick={()=>ask('Delete all local progress and settings?',()=>{settings={theme:'system',keyboard:true,history:false};records=[];session=null;trial=null;match=null;endlessResult=null;recent=[];persist();feedback='Local progress reset.';})}>Reset progress</button></section>
- <section class="panel"><h2>Dictionary</h2><p class="muted">Preview WordNet 3.1 dataset. Inflections and word categories are not fully curated yet; category toggles will follow the expanded dictionary.</p><a class="textbutton" href="./data/WORDNET-LICENSE.txt" target="_blank" rel="noreferrer">Dictionary attribution ↗</a></section>
+ <section class="panel config"><h2>Progress & backup</h2><p class="muted">Progress is saved on this device. Google Drive sync is planned; manual backup is available now.</p><button class="secondary" onclick={downloadBackup}>Export backup</button><label class="secondary file-button">Import backup<input type="file" accept=".json,application/json" onchange={restoreBackup}/></label><button class="secondary" onclick={install}>{installPrompt?'Install Worddrift':'Add to home screen'}</button><button class="textbutton danger" onclick={()=>ask('Delete all local progress and settings?',()=>{settings={theme:'system',keyboard:true,history:false};records=[];session=null;trial=null;match=null;endlessResult=null;recent=[];dictionaryNotice='';persist();feedback='Local progress reset.';})}>Reset progress</button></section>
+ <section class="panel"><h2>Dictionary</h2><p class="muted">{Object.values(data.graphs).reduce((sum,g)=>sum+g.words.length,0).toLocaleString()} words from SCOWL and WordNet, including regional forms and common inflections. Offensive words are excluded from play and hints where identified. Category filters remain a work in progress.</p><a class="textbutton" href="./data/DICTIONARY-SOURCES.txt" target="_blank" rel="noreferrer">Dictionary attribution ↗</a></section>
 {:else if screen==='how'}
  <button class="back" onclick={menu}>← Home</button><h1 class="page-title">How to play</h1><section class="panel how"><h2>One letter. One move.</h2><p>Change one letter at a time until you reach the target. Every new word must exist in the dictionary.</p><div class="example">{#each ['pear','bear','boar','boat'] as w,i}<div>{#each w.split('') as c,j}<span class:example-change={i>0&&c!==['pear','bear','boar','boat'][i-1][j]}>{c}</span>{/each}</div>{/each}</div><p>Invalid words do not cost a move. Undo puts you back one step without refunding the move. Hints affect your rating.</p><h2>Beat the goal</h2><p>Reach the target using fewer moves than the goal for a stronger rating. Hints count towards the rating. Daily puzzles show the rating alone; Endless, Time Trial and Score Match award points for completed puzzles.</p>{#each [-3,-2,-1,0,1,2,3] as s}<div class="list-row"><span>{rating(s)}</span><strong>{pointsForScore(s)} {pointsForScore(s)===1?'point':'points'}</strong></div>{/each}<div class="list-row"><span>Unsolved or skipped</span><strong>0 points</strong></div><button class="primary" onclick={()=>abandonCurrent(()=>begin(data.pools[0].find(p=>p.id==='v1-tutorial'),'practice'))}>Try the tutorial →</button></section>
 {/if}
 {#if feedback&&screen!=='game'}<div class="notice" role="status">{feedback}</div>{/if}
+{#if dictionaryNotice}<p class="notice" role="status">{dictionaryNotice}</p>{/if}
 {#if saveError}<p class="notice" role="alert">{saveError}</p>{/if}
 </main>
 {#if pending}<div class="modal-backdrop" role="presentation"><div class="modal" role="dialog" aria-modal="true" aria-label="Confirm action"><h2>Are you sure?</h2><p>{confirmText}</p><div class="button-row"><button class="secondary" onclick={()=>resolveConfirm(false)}>Cancel</button><button class="primary" onclick={()=>resolveConfirm(true)}>Confirm</button></div></div></div>{/if}

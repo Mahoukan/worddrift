@@ -1,5 +1,5 @@
 node_modules/
 dist/
 public/data/*.json
-public/data/WORDNET-LICENSE.txt
+public/data/*.txt
 .env*
