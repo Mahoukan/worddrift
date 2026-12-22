@@ -61,3 +61,51 @@ test('dictionary migration keeps valid puzzles and rejects paths through removed
  assert.equal(migratePuzzle(d,p,['WALKS','WALLS']).optimal,1);
  assert.equal(migratePuzzle(d,{start:'WANKER',target:'BANKER',length:6,reference:1},['WANKER']),null);
 });
+
+import {friendlyRoute,RANGES,MIN_OPTIMAL,REFERENCE_BANDS,ENDPOINT_BANDS} from '../src/engine.js';
+test('shortest-route tie breaking considers the familiarity of the full path',()=>{
+ const graph={edges:[[1,3],[0,2],[1,5],[0,4],[3,5],[2,4]],familiarity:[0,0,4,1,1,0]};
+ assert.deepEqual(route(graph.edges,0,5),[0,1,2,5]);
+ assert.deepEqual(friendlyRoute(graph,0,5),[0,3,4,5]);
+ assert.deepEqual(friendlyRoute(graph,0,5,i=>i!==3),[0,1,2,5]);
+ assert.equal(friendlyRoute(graph,0,5,i=>i!==1&&i!==3),null);
+});
+test('word quality: frequent missing words, contemporary words, neutral filter corrections and inflections',()=>{
+ const d=JSON.parse(fs.readFileSync('public/data/graph.json')),defs=JSON.parse(fs.readFileSync('public/data/definitions.json'));
+ for(const w of ['BUTTER','BUTTERS','BUTTERED','SPICE','SPICES','SPICED','BULL','QUEEN','FAIRY','EPOCHS','STOMACHS','FLED','LED','WENT','HAS','YOU','SELFIE','SELFIES','EMOJI','HASHTAG','TEXTED','TEXTING','VLOG','VLOGS','EBOOK','EBOOKS','LASER','GENOMIC','PHONON']){
+  const g=d.graphs[w.length],i=g.words.indexOf(w);assert.ok(i>=0,w);assert.ok(defs[w.length][i].length,w);
+ }
+ for(const w of ['WANKER','WANKERS','ARSES','FAGOTS','PUSSIES','APPS'])assert.ok(!d.graphs[w.length].words.includes(w),w);
+ const report=JSON.parse(fs.readFileSync('public/data/report.json'));
+ assert.ok(report.report.reduce((s,r)=>s+r.defined,0)>=49000);
+ assert.ok(report.report.reduce((s,r)=>s+r.commonMissingDefinitions,0)<=25);
+});
+test('all new puzzle benchmarks are independently verified in their defined familiarity graph',()=>{
+ const d=JSON.parse(fs.readFileSync('public/data/graph.json')),defs=JSON.parse(fs.readFileSync('public/data/definitions.json'));
+ const lookups=Object.fromEntries(Object.entries(d.graphs).map(([n,g])=>[n,makeLookup(g)]));
+ for(let level=0;level<5;level++){
+  const [min,max]=RANGES[level], [lo,hi]=TYPICAL_LENGTHS[level], pool=d.pools[level];
+  assert.ok(pool.filter(p=>p.length>=lo&&p.length<=hi).length>=300);
+  assert.ok(pool.some(p=>p.reference>p.optimal),'At least one shortcut at difficulty '+level);
+  const cache=new Map(),pairs=new Set();
+  for(const p of pool){
+   if(p.id==='v1-tutorial')continue;
+   const g=d.graphs[p.length],l=lookups[p.length],a=l.get(p.start),b=l.get(p.target),f=g.familiarity;
+   const allow=i=>defs[p.length][i].length>0&&f[i]<=REFERENCE_BANDS[level];
+   assert.ok(f[a]<=ENDPOINT_BANDS[level]&&f[b]<=ENDPOINT_BANDS[level]);
+   assert.ok(allow(a)&&allow(b));
+   assert.ok(p.reference>=min&&p.reference<=max);
+   assert.ok(p.optimal>=MIN_OPTIMAL[level]);
+   assert.ok(p.reference-p.optimal<=[1,2,2,3,4][level]);
+   const key=p.length+':'+a;if(!cache.has(key))cache.set(key,bfs(g.edges,a,allow).dist);
+   assert.equal(cache.get(key)[b],p.reference,p.id);
+   const pair=[p.start,p.target].sort().join(':');assert.ok(!pairs.has(pair));pairs.add(pair);
+  }
+ }
+});
+test('every released v2 daily retains its exact puzzle ID and scoring benchmark',()=>{
+ const d=JSON.parse(fs.readFileSync('public/data/graph.json')),released=JSON.parse(fs.readFileSync('scripts/released-dailies-v2.json'));
+ for(const [date,rows] of Object.entries(released))for(let level=0;level<5;level++){
+  const p=dailyPuzzle(d,date,level);assert.equal(p.id,rows[level][0]);assert.equal(p.reference,rows[level][1]);
+ }
+});

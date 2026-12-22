@@ -1,5 +1,8 @@
 export const LEVELS = ['Easy','Medium','Hard','Expert','Master'];
-export const RANGES = [[2,3],[4,5],[6,7],[8,10],[10,16]];
+export const RANGES = [[2,3],[4,5],[6,7],[8,10],[11,16]];
+export const MIN_OPTIMAL = [2,3,5,6,8];
+export const REFERENCE_BANDS = [0,1,2,3,4];
+export const ENDPOINT_BANDS = [0,1,1,2,2];
 export const TYPICAL_LENGTHS = [[3,4],[4,5],[4,6],[5,7],[5,8]];
 export function distance(a,b) {
   if (a.length!==b.length) return Infinity;
@@ -24,12 +27,36 @@ export function route(edges,start,target,allowed=()=>true){
   const result=[];for(let id=target;id!==-1;id=parent[id]) result.push(id);
   return result.reverse();
 }
+// Among shortest paths, prefer the one with lowest total familiarity cost.
+// Descending BFS distances form an acyclic graph, so memoisation is linear in
+// the part of the graph that can take part in a shortest path.
+export function friendlyRoute(graph,start,target,allowed=()=>true){
+  const {edges,familiarity}=graph;
+  if(!familiarity)return route(edges,start,target,allowed);
+  const {dist}=bfs(edges,target,allowed);
+  if(!Number.isInteger(start)||dist[start]===undefined||dist[start]<0)return null;
+  const costs=new Float64Array(edges.length).fill(-1),next=new Int32Array(edges.length).fill(-1);
+  costs[target]=0;
+  const weight=[0,1,4,12,30];
+  function cost(a){
+    if(costs[a]>=0)return costs[a];
+    let best=Infinity;
+    for(const b of edges[a])if(dist[b]===dist[a]-1&&allowed(b)){
+      const value=(weight[familiarity[b]]??30)+cost(b);
+      if(value<best){best=value;next[a]=b;}
+    }
+    return costs[a]=best;
+  }
+  cost(start);const result=[start];
+  while(result.at(-1)!==target){const n=next[result.at(-1)];if(n<0)return null;result.push(n);}
+  return result;
+}
 export function makeLookup(graph){return new Map(graph.words.map((word,i)=>[word,i]));}
 export function rating(score){return score<=-3?'Pathbreaker':score===-2?'Flawless':score===-1?'Sharp':score===0?'On Target':score===1?'Detour':score===2?'Long Way':'Scenic Route';}
 export function score(moves,hints,puzzle){return moves+hints-(puzzle.reference+2);}
 export function validateMove(graph,lookup,current,draft,history=[],duel=false){
   if(distance(current,draft)!==1)return 'Change exactly one letter.';
-  if(!lookup.has(draft))return 'That word is not in the preview dictionary.';
+  if(!lookup.has(draft))return 'That word is not in the dictionary.';
   if(duel&&history.includes(draft))return 'That word has already been used.';
   return '';
 }

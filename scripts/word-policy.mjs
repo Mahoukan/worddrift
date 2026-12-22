@@ -7,8 +7,8 @@ const explicit=[
  'shit','shits','shitty','shitting','shitter','shitters',
  'bitch','bitches','bitchy','bitching','bitchier','bitchiest',
  'cunt','cunts','twat','twats','bollock','bollocks','bollocky',
- 'dickhead','dickheads','arsehole','asshole','assholes','arseholes',
- 'piss','pisses','pissed','pissing','pisser','pissers',
+ 'dickhead','dickheads','arse','arses','arsehole','asshole','assholes','arseholes',
+ 'pussy','pussies','pussier','pussiest','piss','pisses','pissed','pissing','pisser','pissers',
  'motherfucker','douchebag','douchebags','dick','dicks','prick','pricks',
  'whore','whores','slut','sluts','slutty','skank','skanks',
  'bastard','bastards','tosser','tossers','bugger','buggers','buggered',
@@ -16,7 +16,7 @@ const explicit=[
  'shag','shags','shagged','shagging','shagger','shaggers',
  'bloody','damn','damned','dammit','goddamn','goddamned',
  'crap','craps','crappy','crapped','crapping','poofter','poofters',
- 'dyke','dykes','faggot','faggots','retard','retards','retarded',
+ 'dyke','dykes','fag','fags','fagot','fagots','faggot','faggots','retard','retards','retarded',
  'nigger','niggers','nigga','niggas','chink','chinks','spic','spics',
  'kike','kikes','gook','gooks','paki','pakis'
 ];
@@ -24,7 +24,10 @@ export const blockedWords=new Set([...leo.getDictionary('en'),...explicit].map(w
 for(const w of [...blockedWords]){
  for(const variant of [w+'s',w+'es',w+'ed',w+'ing',w+'er',w+'ers',w.endsWith('e')?w+'d':w+'ed',w.endsWith('e')?w.slice(0,-1)+'ing':w+'ing'])blockedWords.add(variant);
 }
-export const isBlocked=word=>blockedWords.has(word.toLowerCase());
+// Explicitly reviewed non-offensive words that happened to be matched by
+// a mechanical suffix expansion of a blocked word. No substring allow rules.
+const benignForms=new Set(['butter','butters','buttered','buttering','spice','spices','spiced','spicing']);
+export const isBlocked=word=>{const w=word.toLowerCase();return w==='apps'||(blockedWords.has(w)&&!benignForms.has(w));};
 // These exact words are deliberately excluded unless a normal, non-numeral
 // lexical meaning is independently supported elsewhere.
 export const isRomanNumeral=word=>/^m{0,4}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$/i.test(word);
