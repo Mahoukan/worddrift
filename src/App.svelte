@@ -6,7 +6,7 @@ import { loadState,saveState } from './storage.js';
 let data=null, defs=null, lookup={}, screen='menu', loading=true, error='', saveError='', offlineReady=false;
 let today=localDate(), now=Date.now(), settings={theme:'system',keyboard:true,history:false}, records=[], session=null, match=null, trial=null;
 let selected=0, chosenLength='auto', endlessStyle='fixed', duration=120, matchStyle='score', player1='Player 1',player2='Player 2';
-let current='',draft='',cursor=0,feedback='',historyOpen=false,result=null,review=null, archiveDate=today, setupMode='endless', pending=null,confirmText='',resultTitle='';
+let current='',draft='',cursor=0,feedback='',historyOpen=false,result=null,review=null, archiveDate=today, setupMode='endless', pending=null,confirmText='';
 let recent=[], installPrompt=null;
 const keyRows=['QWERTYUIOP','ASDFGHJKL','ZXCVBNM'];
 const modes=[{id:'endless',title:'Endless',desc:'Untimed puzzles'},{id:'trial',title:'Time trial',desc:'Solve against the clock'},{id:'pass',title:'Pass & play',desc:'Two players, one device'}];
@@ -111,7 +111,7 @@ function completePuzzle(){
   if(match.results.length===1){match={...match,handover:true,turn:1};session=null;persist();navigate('handover');return;}
   finishMatch();return;
  }
- result=record(true);resultTitle='Nicely done.';session=null;persist();navigate('results');
+ result=record(true);session=null;persist();navigate('results');
 }
 function giveUp(){
  if(session.mode==='trial'){skipTrial();return;}
@@ -121,7 +121,7 @@ function giveUp(){
    const r=record(false,'gave up');match={...match,results:[...match.results,r]};
    if(match.results.length===1){match={...match,handover:true,turn:1};session=null;persist();navigate('handover');return;}finishMatch();return;
   }
-  result=record(false,'gave up');resultTitle='Another way around.';session=null;persist();navigate('results');
+  result=record(false,'gave up');session=null;persist();navigate('results');
  });
 }
 function advanceEndless(){let lvl=result.puzzle.difficulty;if(result.style==='progressive')lvl=Math.min(4,lvl+(result.solved?1:0));if(result.style==='mixed')lvl=Math.floor(Math.random()*5);let p=pick(lvl,result.lengthChoice||'auto')||pick(lvl,'auto');begin(p,'endless',{style:result.style||'fixed',lengthChoice:result.lengthChoice||'auto',level:lvl,round:(result.round||1)+1});}
@@ -195,7 +195,7 @@ function trialGroups(){const groups=new Map();for(const r of records.filter(r=>r
  <div class="bottom-actions">{#if session.mode==='endless'}<button class="textbutton" onclick={skipEndless}>Skip puzzle</button>{:else if session.mode==='trial'}<button class="textbutton" onclick={skipTrial}>Skip (−5s)</button>{/if}{#if session.mode!=='trial'}<button class="textbutton" onclick={giveUp}>{session.duel?'Concede':'Give up'}</button>{/if}</div>
  </section><aside class="history panel"><button class="history-toggle" onclick={()=>historyOpen=!historyOpen} aria-expanded={historyOpen}><span>Your route <small>{session.history.length} {session.history.length===1?'word':'words'}</small></span><span>{historyOpen?'−':'+'}</span></button>{#if historyOpen}<ol>{#each session.history as word,i}<li><span class="route-number">{i}</span><strong>{#each word.toLowerCase().split('') as letter,j}<span class:route-change={i>0&&word[j]!==session.history[i-1][j]}>{letter}</span>{/each}</strong></li>{/each}</ol>{/if}</aside></div>
 {:else if screen==='results'&&result}
- <button class="back" onclick={menu}>← Home</button><section class="result-page"><p class="eyebrow">{result.puzzle.start.toLowerCase()} → {result.puzzle.target.toLowerCase()}</p><h1>{resultTitle}</h1><div class="result-badge">{result.solved?rating(result.score):'Unsolved'}</div><div class="stat-grid"><div><strong>{result.moves}</strong><span>Moves</span></div><div><strong>{result.puzzle.reference+2}</strong><span>Goal</span></div><div><strong>{result.solved?resultScore(result.score):'—'}</strong><span>Score</span></div><div><strong>{timeText(result.seconds)}</strong><span>Time</span></div></div>
+ <button class="back" onclick={menu}>← Home</button><section class="result-page"><p class="eyebrow">{result.puzzle.start.toLowerCase()} → {result.puzzle.target.toLowerCase()}</p><h1>{result.solved?rating(result.score):'Unsolved'}</h1><div class="stat-grid"><div><strong>{result.moves}</strong><span>Moves</span></div><div><strong>{result.puzzle.reference+2}</strong><span>Goal</span></div><div><strong>{result.solved?resultScore(result.score):'—'}</strong><span>Score</span></div><div><strong>{timeText(result.seconds)}</strong><span>Time</span></div></div>
  {#if result.mode==='endless'}<button class="primary" onclick={advanceEndless}>Next puzzle →</button>{:else}<button class="primary" onclick={menu}>Back to home</button>{/if}
  <div class="button-row"><button class="secondary" onclick={()=>openReview(result)}>Review route</button><button class="secondary" onclick={shareResult}>Share result</button></div></section>
 {:else if screen==='review'&&review}
