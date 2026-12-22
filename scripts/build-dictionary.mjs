@@ -5,7 +5,7 @@ import frequencyWords from 'norvig-frequencies';
 import {curated} from './curated-words.mjs';
 import {isBlocked,isRomanNumeral,offensiveGloss,abbreviationGloss} from './word-policy.mjs';
 
-const VERSION='dictionary-3';
+const VERSION='dictionary-4';
 const frequencyRank=new Map(frequencyWords.map((w,i)=>[w.toLowerCase(),i+1]));
 const familiarityOverrides=new Map(curated.filter(x=>Number.isInteger(x[3])).map(x=>[x[0],x[3]]));
 const dir=path.resolve('node_modules/wordnet-db/dict');
@@ -28,6 +28,17 @@ for(const size of [10,20,35,40,50,55,60,70]){
   }
  }
 }
+const modern=JSON.parse(fs.readFileSync('.dictionary-cache/esdb-words.json','utf8'));
+const modernSizes=new Map();
+const previousSpelling=new Map(scowl);
+for(const [word,lemma,pos,size] of modern.rows){
+ if(!isLemma(word))continue;
+ modernSizes.set(word,Math.min(modernSizes.get(word)??Infinity,size));
+ // Metadata-certified entries corroborate short lemmas and inflections.
+ scowl.set(word,Math.min(scowl.get(word)??Infinity,size));
+}
+for(const word of modern.unsafe)flaggedOffensive.add(word);
+const readModern=name=>fs.readFileSync(path.join('.dictionary-cache/oewn2025',name),'utf8');
 for(const line of read('index.sense').split(/\r?\n/)){
  const [key,offset,number,count]=line.split(' ');if(!key||!offset)continue;
  const [lemma,type]=key.split('%');if(!isLemma(lemma))continue;
@@ -40,8 +51,8 @@ function addDef(w,def,source='wordnet'){
  const item=lex.get(w);item.sources.add(source);
  if(def&&!item.defs.some(d=>d.text===def.text&&d.pos===def.pos))item.defs.push(def);
 }
-for(const pos of Object.keys(posNames)){
- for(const line of read('data.'+pos).split(/\r?\n/)){
+for(const [reader,source] of [[read,'wordnet'],[readModern,'oewn']])for(const pos of Object.keys(posNames)){
+ for(const line of reader('data.'+pos).split(/\r?\n/)){
   if(!/^\d{8} /.test(line))continue;
   const pipe=line.indexOf('|');if(pipe===-1)continue;
   const fields=line.slice(0,pipe).trim().split(/\s+/),count=parseInt(fields[3],16);
@@ -53,7 +64,7 @@ for(const pos of Object.keys(posNames)){
    if(offensiveGloss(gloss)){flaggedOffensive.add(word);continue;}
    if(abbreviationGloss(gloss)){flaggedAbbreviation.add(word);continue;}
    if(proper||isBlocked(word))continue;
-   addDef(word,{pos:posNames[pos],text:gloss,...(senseRank.get(word+':'+pos+':'+fields[0])||{freq:0,number:999})});
+   addDef(word,{pos:posNames[pos],text:gloss,...(source==='wordnet'?senseRank.get(word+':'+pos+':'+fields[0]):null)||{freq:0,number:999}},source);
   }
  }
 }
@@ -61,8 +72,8 @@ const manualVocabulary=new Set(curated.map(([word])=>word));
 // These spellings have independently valid, ordinary meanings. Offensive
 // senses themselves are still never imported; ambiguous entries outside this
 // explicit review list continue to be filtered conservatively.
-const benignPolysemy=new Set(['bull','bulls','queen','queens','fairy','fairies','shaft','shafts','slit','slits','dike','dikes']);
-const lexicalizedWords=new Set(['laser','lasers','radar','radars','sonar','sonars','scuba']);
+const benignPolysemy=new Set(['boy','boys','bull','bulls','queen','queens','fairy','fairies','shaft','shafts','slit','slits','dike','dikes']);
+const lexicalizedWords=new Set(['bot','bots','laser','lasers','radar','radars','sonar','sonars','scuba']);
 const prohibited=w=>isBlocked(w)||(flaggedOffensive.has(w)&&!benignPolysemy.has(w))||
  (w.length<=4&&!scowl.has(w)&&!manualVocabulary.has(w))||
  (flaggedAbbreviation.has(w)&&!lex.has(w)&&!lexicalizedWords.has(w))||
@@ -71,7 +82,8 @@ const prohibited=w=>isBlocked(w)||(flaggedOffensive.has(w)&&!benignPolysemy.has(
 // SCOWL sizes <=60 are a conservative starting spelling list. Size 70 is more
 // error-prone, so accept those entries only with an independent WordNet sense
 // or a licensed spelling-list-confirmed inflection of a confirmed lemma.
-for(const [w,size] of scowl)if(size<=60&&!prohibited(w))addDef(w,null,'scowl');
+for(const [w,size] of previousSpelling)if(size<=60&&!prohibited(w))addDef(w,null,'scowl');
+for(const [w,size] of modernSizes)if(size<=70&&!prohibited(w))addDef(w,null,'esdb');
 for(const [w,item] of lex){if(prohibited(w))lex.delete(w);else item.defs.sort((a,b)=>(b.freq||0)-(a.freq||0)||(a.number||999)-(b.number||999));}
 // Manually reviewed entries may supply a missing modern meaning or a function word.
 // Keep all independent lexical senses; the concise curated gloss is displayed first.
@@ -112,7 +124,7 @@ function addInflection(form,base,pos,prefix,meaning){
 // Only accept forms also corroborated by the spelling list and a current lexical
 // base, never because a form is mentioned by a corpus or exception file alone.
 for(const [file,pos] of Object.entries(posNames)){
- const contents=fs.readFileSync(new URL('./wordnet-3.0-exceptions/'+file+'.exc',import.meta.url),'utf8');
+ const contents=fs.readFileSync(new URL('./wordnet-3.0-exceptions/'+file+'.exc',import.meta.url),'utf8')+'\n'+readModern(file+'.exc');
  for(const line of contents.split(/\r?\n/)){
   const [form,...bases]=line.trim().split(/\s+/);if(!isWord(form))continue;
   for(const base of bases){
@@ -123,7 +135,7 @@ for(const [file,pos] of Object.entries(posNames)){
   }
  }
 }
-const lemmas=[...lex].filter(([,item])=>item.sources.has('wordnet')||item.sources.has('curated'));
+const lemmas=[...lex].filter(([,item])=>item.sources.has('wordnet')||item.sources.has('oewn')||item.sources.has('curated'));
 for(const [base,item] of lemmas){
  const parts=new Map();for(const def of item.defs)if(!parts.has(def.pos))parts.set(def.pos,def.text);
  for(const [pos,meaning] of parts)for(const [form,prefix] of inflections(base,pos))addInflection(form,base,pos,prefix,meaning);
@@ -131,6 +143,16 @@ for(const [base,item] of lemmas){
 for(const [form,[base,pos,prefix]] of Object.entries(irregular)){
  const meaning=lex.get(base)?.defs.find(d=>d.pos===pos)?.text;
  addInflection(form,base,pos,prefix,meaning);
+}
+// The current spelling database encodes actual lemma/form relationships, rather
+// than relying solely on guessed suffixes. Permit rare forms with a known base.
+const formTypes={ns:['noun','Plural of'],vs:['verb','Third-person singular of'],vd:['verb','Past tense of'],vg:['verb','Present participle of'],vn:['verb','Past participle of'],aj1:['adjective','Comparative of'],aj2:['adjective','Superlative of'],av1:['adverb','Comparative of'],av2:['adverb','Superlative of']};
+for(const [word,base,form,size] of modern.rows){
+ const types=formTypes[form]?[formTypes[form]]:form==='ms'?[['noun','Plural of'],['verb','Third-person singular of']]:[];
+ for(const [pos,prefix] of types){
+  const meaning=lex.get(base)?.defs.find(d=>d.pos===pos&&!d.formOf)?.text;
+  if(meaning)addInflection(word,base,pos,prefix,meaning);
+ }
 }
 // Curated common forms must work even when an overloaded WordNet entry has an
 // unrelated sense. Spellings are still verified against SCOWL.
@@ -178,7 +200,7 @@ for(let length=3;length<=8;length++){
    for(const b of targets.slice(0,Math.min(4,5-(usage.get(a)||0)))){
     const key=[words[a],words[b]].sort().join(':');if(used.has(key))continue;used.add(key);
     usage.set(a,(usage.get(a)||0)+1);usage.set(b,(usage.get(b)||0)+1);
-    pools[level].push({id:'v3-'+level+'-'+words[a]+'-'+words[b],start:words[a],target:words[b],difficulty:level,length,reference:ref[b],optimal:all[b],dictionary:VERSION});
+    pools[level].push({id:'v4-'+level+'-'+words[a]+'-'+words[b],start:words[a],target:words[b],difficulty:level,length,reference:ref[b],optimal:all[b],dictionary:VERSION});
     if(++added>=160)break;
    }
    if(added>=160)break;
@@ -189,9 +211,9 @@ const tutorial={id:'v1-tutorial',start:'PEAR',target:'BOAT',difficulty:0,length:
 const g=graphs[4],a=g.words.indexOf('PEAR'),b=g.words.indexOf('BOAT');
 if(a<0||b<0||bfs(g.edges,a).dist[b]!==3)throw Error('Tutorial path failed');
 pools[0].unshift(tutorial);
-const daily={},dailyArchive={},legacy=JSON.parse(fs.readFileSync(new URL('./released-dailies-v2.json',import.meta.url),'utf8'));
+const daily={},dailyArchive={},legacy=JSON.parse(fs.readFileSync(new URL('./released-dailies-v3.json',import.meta.url),'utf8'));
 const lookups=Object.fromEntries(Object.entries(graphs).map(([n,g])=>[n,new Map(g.words.map((w,i)=>[w,i]))]));
-let preserved=0,replaced=0;
+let preserved=0,replaced=0,shortestLonger=0;
 const start=new Date('2026-01-01T12:00:00Z'),endDate=new Date('2030-12-31T12:00:00Z');
 for(let d=start;d<=endDate;d.setUTCDate(d.getUTCDate()+1)){
  const key=d.toISOString().slice(0,10);
@@ -205,23 +227,27 @@ for(let d=start;d<=endDate;d.setUTCDate(d.getUTCDate()+1)){
    if(from!==undefined&&to!==undefined){
     if(dailyArchive[id]){preserved++;return id;}
     const actual=bfs(graph.edges,from).dist[to];
-    if(actual>=0){dailyArchive[id]={id,start,target,difficulty:level,length,reference:Math.max(ref,actual),optimal:actual,dictionary:VERSION};preserved++;return id;}
+    if(actual>=0&&actual<=ref+2){if(actual>ref)shortestLonger++;dailyArchive[id]={id,start,target,difficulty:level,length,reference:ref,optimal:actual,dictionary:VERSION};preserved++;return id;}
    }
    replaced++;
   }
   const [lo,hi]=TYPICAL_LENGTHS[level];const pool=items.filter(p=>p.length>=lo&&p.length<=hi);
   const list=pool.length?pool:items;if(!list.length)throw Error('No puzzles for level '+level);
-  return list[Math.floor(rng(seedFrom('daily-v3:'+key+':'+level))()*list.length)].id;
+  return list[Math.floor(rng(seedFrom('daily-v4:'+key+':'+level))()*list.length)].id;
  });
 }
+if(replaced)throw Error('Published daily assignments require review: '+replaced);
 fs.writeFileSync(path.join(out,'graph.json'),JSON.stringify({version:VERSION,graphs,pools,daily,dailyArchive}));
 fs.writeFileSync(path.join(out,'definitions.json'),JSON.stringify({...definitions,version:VERSION}));
-fs.writeFileSync(path.join(out,'report.json'),JSON.stringify({version:VERSION,report,pools:pools.map(p=>p.length),archive:{preserved,replaced},quality:pools.map((p,level)=>({level,referenceRange:RANGES[level],minOptimal:MIN_OPTIMAL[level],referenceBand:REFERENCE_BANDS[level],endpointBand:ENDPOINT_BANDS[level],byLength:Object.fromEntries([3,4,5,6,7,8].map(n=>[n,p.filter(x=>x.length===n).length])),shortcuts:p.filter(x=>x.reference>x.optimal).length})),notes:'SCOWL and WordNet, spelling-attested WordNet 3.0 exception inflections and reviewed contemporary/function words. Norvig corpus ranks plus spelling tiers and sense tags estimate familiarity; these do not determine valid moves. New puzzle benchmarks require defined, familiarity-appropriate paths and bounded shortcuts. Content filtering and definition coverage remain incomplete.'},null,2));
+fs.writeFileSync(path.join(out,'report.json'),JSON.stringify({version:VERSION,report,pools:pools.map(p=>p.length),archive:{preserved,replaced,shortestLonger},quality:pools.map((p,level)=>({level,referenceRange:RANGES[level],minOptimal:MIN_OPTIMAL[level],referenceBand:REFERENCE_BANDS[level],endpointBand:ENDPOINT_BANDS[level],byLength:Object.fromEntries([3,4,5,6,7,8].map(n=>[n,p.filter(x=>x.length===n).length])),shortcuts:p.filter(x=>x.reference>x.optimal).length})),notes:'English Speller Database (2026) and Open English WordNet 2025 supplement SCOWL and Princeton WordNet 3.1, spelling-attested WordNet 3.0 exception inflections and reviewed contemporary/function words. Norvig corpus ranks plus spelling tiers and sense tags estimate familiarity; these do not determine valid moves. New puzzle benchmarks require defined, familiarity-appropriate paths and bounded shortcuts. Content filtering and definition coverage remain incomplete.'},null,2));
 const header=read('data.noun').split(/\r?\n/).filter(l=>/^  \d+ /.test(l)).slice(0,29).map(l=>l.replace(/^\s*\d+ /,'')).join('\n');
 fs.writeFileSync(path.join(out,'WORDNET-LICENSE.txt'),header+'\n');
 fs.copyFileSync(path.join(scowlDir,'Copyright'),path.join(out,'SCOWL-LICENSE.txt'));
 fs.copyFileSync('node_modules/leo-profanity/LICENSE',path.join(out,'PROFANITY-FILTER-LICENSE.txt'));
 fs.copyFileSync(new URL('./wordnet-3.0-exceptions/LICENSE',import.meta.url),path.join(out,'WORDNET-3.0-EXCEPTIONS-LICENSE.txt'));
 fs.copyFileSync(new URL('./NORVIG-FREQUENCY-LICENSE.txt',import.meta.url),path.join(out,'NORVIG-FREQUENCY-LICENSE.txt'));
-fs.writeFileSync(path.join(out,'DICTIONARY-SOURCES.txt'),'WordNet 3.1, Princeton University, see WORDNET-LICENSE.txt.\nSCOWL (Kevin Atkinson and contributors), via wordlist-english 1.2.1, see SCOWL-LICENSE.txt.\nEnglish exclusion list: leo-profanity (MIT), drawing on the List of Dirty, Naughty, Obscene and Otherwise Bad Words by Shutterstock and contributors, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words. Used at build time to exclude words, with original supplemental exclusions and inflection checks. See PROFANITY-FILTER-LICENSE.txt.\nWordNet 3.0 morphology exception lists, Princeton University, via wndb-with-exceptions 3.0.2 (vendored exception files only); see WORDNET-3.0-EXCEPTIONS-LICENSE.txt.\nFamiliarity: Peter Norvig, English Letter Frequency Counts: Mayzner Revisited (https://norvig.com/mayzner.html), based on Google Books Ngram (https://books.google.com/ngrams), rankings via norvig-frequencies 0.0.0 (https://github.com/colinscape/norvig-frequencies). See NORVIG-FREQUENCY-LICENSE.txt. Only derived familiarity bands are shipped; corpus entries never establish lexical validity.\nOriginal curated definitions and familiarity overrides by Worddrift.\n');
+fs.copyFileSync('.dictionary-cache/wordlist-7e99eda/Copyright',path.join(out,'ESDB-LICENSE.txt'));
+const oewnHeader=readModern('data.noun').split(/\r?\n/).filter(l=>/^\s+\d+ /.test(l)).map(l=>l.replace(/^\s*\d+ /,'')).join('\n');
+fs.writeFileSync(path.join(out,'OEWN-LICENSE.txt'),oewnHeader+'\nOpen English WordNet 2025: https://github.com/globalwordnet/english-wordnet/releases/tag/2025-edition\nCC BY 4.0: https://creativecommons.org/licenses/by/4.0/\n');
+fs.writeFileSync(path.join(out,'DICTIONARY-SOURCES.txt'),'English Speller Database (ESDB), Kevin Atkinson and contributors, February 2026, revision 7e99eda (https://github.com/en-wl/wordlist), see ESDB-LICENSE.txt. Filtered spelling and inflection data.\nOpen English WordNet 2025, Open English WordNet team, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), https://github.com/globalwordnet/english-wordnet/releases/tag/2025-edition; derived from Princeton WordNet. Filtered single-word entries and selected glosses and morphology; see OEWN-LICENSE.txt.\nWordNet 3.1, Princeton University, see WORDNET-LICENSE.txt.\nSCOWL (Kevin Atkinson and contributors), via wordlist-english 1.2.1, see SCOWL-LICENSE.txt.\nEnglish exclusion list: leo-profanity (MIT), drawing on the List of Dirty, Naughty, Obscene and Otherwise Bad Words by Shutterstock and contributors, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words. Used at build time to exclude words, with original supplemental exclusions and inflection checks. See PROFANITY-FILTER-LICENSE.txt.\nWordNet 3.0 morphology exception lists, Princeton University, via wndb-with-exceptions 3.0.2 (vendored exception files only); see WORDNET-3.0-EXCEPTIONS-LICENSE.txt.\nFamiliarity: Peter Norvig, English Letter Frequency Counts: Mayzner Revisited (https://norvig.com/mayzner.html), based on Google Books Ngram (https://books.google.com/ngrams), rankings via norvig-frequencies 0.0.0 (https://github.com/colinscape/norvig-frequencies). See NORVIG-FREQUENCY-LICENSE.txt. Only derived familiarity bands are shipped; corpus entries never establish lexical validity.\nOriginal curated definitions and familiarity overrides by Worddrift.\n');
 console.log('Dictionary:',report,'Candidate counts:',pools.map(p=>p.length),'Legacy dates:',{preserved,replaced});

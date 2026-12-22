@@ -161,5 +161,6 @@ export function migratePuzzle(data,puzzle,history=[]){
   if(puzzle.dictionary===data.version)return puzzle;
   const optimal=bfs(graph.edges,lookup.get(puzzle.start)).dist[lookup.get(puzzle.target)];
   if(optimal<0)return null;
-  return {...puzzle,dictionary:data.version,optimal,reference:Math.max(puzzle.reference,optimal)};
+  const archived=data.dailyArchive?.[puzzle.id];
+  return {...puzzle,dictionary:data.version,optimal,reference:archived?.reference??Math.max(puzzle.reference,optimal)};
 }

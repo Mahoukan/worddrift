@@ -3,6 +3,12 @@
 // These are manually reviewed lexical entries, not raw corpus tokens.
 // [word, part of speech, definition, optional familiarity band (0 = very common)]
 export const curated = [
+ ['bot','noun','A software program that performs tasks automatically, often on the internet.',0],
+ ['bots','noun','Plural of bot: software programs that perform tasks automatically.',0],
+ ['dox','verb','Publish someone’s private identifying information online without permission.',2],
+ ['doxx','verb','An alternative spelling of dox.'],
+ ['boy','noun','A male child or young person.',0],
+ ['boys','noun','Plural of boy: male children or young people.',0],
  ['and','conjunction','Joins words, phrases or clauses that go together.',0],
  ['the','determiner','Identifies a particular person, thing or group.',0],
  ['for','preposition','Indicates a purpose, recipient, duration or reason.',0],
