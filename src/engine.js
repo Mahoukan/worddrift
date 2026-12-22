@@ -3,6 +3,12 @@ export const RANGES = [[2,3],[4,5],[6,7],[8,10],[11,16]];
 export const MIN_OPTIMAL = [2,3,5,6,8];
 export const REFERENCE_BANDS = [0,1,2,3,4];
 export const ENDPOINT_BANDS = [0,1,1,2,2];
+export const CATEGORY=Object.freeze({SLANG:1,VULGAR:2,GEO:4});
+export const DEFAULT_RULES=CATEGORY.SLANG;
+export const ALL_RULES=CATEGORY.SLANG|CATEGORY.VULGAR|CATEGORY.GEO;
+export function normalizeRules(rules){return Number.isInteger(rules)?rules&ALL_RULES:DEFAULT_RULES;}
+export function wordAllowed(graph,id,rules=DEFAULT_RULES){return Number.isInteger(id)&&id>=0&&id<graph.words.length&&((graph.categories?.[id]||0)&~normalizeRules(rules))===0;}
+export function rulesLabel(rules){rules=normalizeRules(rules);return [rules&CATEGORY.SLANG?'Slang':'No slang',rules&CATEGORY.VULGAR?'Profanity':'No profanity',rules&CATEGORY.GEO?'Places':'No places'].join(' · ');}
 export const TYPICAL_LENGTHS = [[3,4],[4,5],[4,6],[5,7],[5,8]];
 export function distance(a,b) {
   if (a.length!==b.length) return Infinity;
@@ -30,7 +36,7 @@ export function route(edges,start,target,allowed=()=>true){
 // Among shortest paths, prefer the one with lowest total familiarity cost.
 // Descending BFS distances form an acyclic graph, so memoisation is linear in
 // the part of the graph that can take part in a shortest path.
-export function friendlyRoute(graph,start,target,allowed=()=>true){
+export function friendlyRoute(graph,start,target,allowed=i=>!graph.categories||wordAllowed(graph,i)){
   const {edges,familiarity}=graph;
   if(!familiarity)return route(edges,start,target,allowed);
   const {dist}=bfs(edges,target,allowed);
@@ -54,9 +60,10 @@ export function friendlyRoute(graph,start,target,allowed=()=>true){
 export function makeLookup(graph){return new Map(graph.words.map((word,i)=>[word,i]));}
 export function rating(score){return score<=-3?'Pathbreaker':score===-2?'Flawless':score===-1?'Sharp':score===0?'On Target':score===1?'Detour':score===2?'Long Way':'Scenic Route';}
 export function score(moves,hints,puzzle){return moves+hints-(puzzle.reference+2);}
-export function validateMove(graph,lookup,current,draft,history=[],duel=false){
+export function validateMove(graph,lookup,current,draft,history=[],duel=false,rules=DEFAULT_RULES){
   if(distance(current,draft)!==1)return 'Change exactly one letter.';
   if(!lookup.has(draft))return 'That word is not in the dictionary.';
+  if(!wordAllowed(graph,lookup.get(draft),rules))return 'That word is excluded by this puzzle’s dictionary settings.';
   if(duel&&history.includes(draft))return 'That word has already been used.';
   return '';
 }
@@ -64,14 +71,31 @@ export function seedFrom(str){let h=2166136261;for(let i=0;i<str.length;i++){h^=
 export function rng(seed){let s=seed>>>0;return()=>{s=(s+0x6D2B79F5)>>>0;let t=s;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return((t^(t>>>14))>>>0)/4294967296;};}
 export function localDate(d=new Date()){const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,'0'),day=String(d.getDate()).padStart(2,'0');return y+'-'+m+'-'+day;}
 export function timeText(seconds){const s=Math.max(0,Math.floor(seconds));return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');}
-export function pickPuzzle(data,level,length='auto',recent=[],random=Math.random){
+export function pickPuzzle(data,level,length='auto',recent=[],random=Math.random,rules=DEFAULT_RULES){
   const list=data.pools[level]||[];
   const [lo,hi]=TYPICAL_LENGTHS[level]||[3,8];
   let candidate=list.filter(p=>length==='auto'?(p.length>=lo&&p.length<=hi):String(p.length)===String(length));
   if(length==='auto'&&!candidate.length)candidate=list;
   const preferred=candidate.filter(p=>!recent.includes(p.id));
   const available=preferred.length?preferred:candidate;
-  return available.length?available[Math.floor(random()*available.length)]:null;
+    rules=normalizeRules(rules);
+  if(rules===DEFAULT_RULES)return available.length?available[Math.floor(random()*available.length)]:null;
+  // Recalculate both the true shortest route and the defined familiarity route
+  // for the actual rules used. A default pool is a source of endpoints, never
+  // proof of reachability after a category is switched off.
+  const remaining=available.slice(), cache=new Map();
+  for(let tries=0;remaining.length&&tries<100;tries++){
+    const [p]=remaining.splice(Math.floor(random()*remaining.length),1), g=data.graphs[p.length];
+    if(!cache.has(p.length))cache.set(p.length,makeLookup(g));
+    const l=cache.get(p.length),a=l.get(p.start),b=l.get(p.target);
+    const allow=i=>wordAllowed(g,i,rules);
+    const refAllow=i=>allow(i)&&(!g.defined||g.defined[i])&&g.familiarity[i]<=REFERENCE_BANDS[level];
+    if(!refAllow(a)||!refAllow(b))continue;
+    const optimal=bfs(g.edges,a,allow).dist[b],reference=bfs(g.edges,a,refAllow).dist[b];
+    if(optimal<MIN_OPTIMAL[level]||reference<RANGES[level][0]||reference>RANGES[level][1]||reference-optimal>[1,2,2,3,4][level])continue;
+    return {...p,optimal,reference,rules};
+  }
+  return null;
 }
 export function dailyPuzzle(data,date,level){
   const id=data.daily?.[date]?.[level];
@@ -156,11 +180,12 @@ export function matchWinner(style,totals){
 export function migratePuzzle(data,puzzle,history=[]){
   if(!puzzle)return null;
   const graph=data.graphs[puzzle.length];if(!graph)return null;
-  const lookup=makeLookup(graph);
-  if(!lookup.has(puzzle.start)||!lookup.has(puzzle.target)||history.some((w,i)=>!lookup.has(w)||(i>0&&distance(history[i-1],w)!==1)))return null;
+  const lookup=makeLookup(graph),rules=normalizeRules(puzzle.rules);
+  const allowed=w=>wordAllowed(graph,lookup.get(w),rules);
+  if(!allowed(puzzle.start)||!allowed(puzzle.target)||history.some((w,i)=>!allowed(w)||(i>0&&distance(history[i-1],w)!==1)))return null;
   if(puzzle.dictionary===data.version)return puzzle;
-  const optimal=bfs(graph.edges,lookup.get(puzzle.start)).dist[lookup.get(puzzle.target)];
+  const optimal=bfs(graph.edges,lookup.get(puzzle.start),i=>wordAllowed(graph,i,rules)).dist[lookup.get(puzzle.target)];
   if(optimal<0)return null;
-  const archived=data.dailyArchive?.[puzzle.id];
-  return {...puzzle,dictionary:data.version,optimal,reference:archived?.reference??Math.max(puzzle.reference,optimal)};
+  const archived=rules===DEFAULT_RULES?data.dailyArchive?.[puzzle.id]:null;
+  return {...puzzle,dictionary:data.version,rules,optimal,reference:archived?.reference??Math.max(puzzle.reference,optimal)};
 }

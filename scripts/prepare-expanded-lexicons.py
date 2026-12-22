@@ -65,5 +65,30 @@ with sqlite3.connect(db) as conn:
         AND (usage_note LIKE 'vulgar%' OR usage_note LIKE 'offensive%')
       ORDER BY word
     """)]
-(cache / 'esdb-words.json').write_text(json.dumps({'rows': rows, 'unsafe': unsafe}, separators=(',', ':')))
+    geo = [r[0] for r in conn.execute("""
+      SELECT DISTINCT word FROM scowl_v0
+      WHERE pos_class='place' AND size<=60 AND length(word) BETWEEN 3 AND 8
+        AND word NOT GLOB '*[^A-Za-z]*' AND word GLOB '[A-Z]*'
+        AND variant_level<=6
+      ORDER BY word
+    """)]
+    # Only disqualified spellings are suspects: a verified lowercase lexical
+    # meaning from another source can redeem an otherwise excluded homograph.
+    meta = conn.execute("""
+      SELECT DISTINCT word, base_pos, pos_category, pos_class, variant_level, usage_note, category
+      FROM scowl_v0 WHERE length(word) BETWEEN 3 AND 8 AND word NOT GLOB '*[^A-Za-z]*'
+      ORDER BY word
+    """).fetchall()
+    lexical, suspect, informals = set(), set(), set()
+    for word,pos,category,cls,variant,note,tag in meta:
+        w = word.lower()
+        bad = (word != w or pos in ('abbr','pre','suf','x','wp','we') or
+               category in ('special','nonword','wordpart') or
+               cls in ('abbr','abbr?','person','surname','name','name?','place','trademark','upper','upper?','demonym') or
+               variant == 9 or note == 'nonstandard' or tag == 'roman-numerals')
+        if bad: suspect.add(w)
+        elif pos: lexical.add(w)
+        if word == w and note in ('informal','colloquial'): informals.add(w)
+(cache / 'esdb-words.json').write_text(json.dumps({'rows': rows, 'unsafe': unsafe, 'geo': geo,
+    'suspect': sorted(suspect - lexical), 'informal': sorted(informals)}, separators=(',', ':')))
 print('Prepared ESDB and Open English WordNet 2025.')

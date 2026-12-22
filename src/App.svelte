@@ -1,10 +1,10 @@
 <script>
 import { onMount } from 'svelte';
-import { LEVELS, distance, friendlyRoute, makeLookup, validateMove, rating, score, pickPuzzle, dailyPuzzle, localDate, timeText, getDailyStreak, pointsForScore, pointsForRecord, emptySeries, addToSeries, restoreSeries, trialPoints, compareTrials, matchTotals, matchWinner, migratePuzzle } from './engine.js';
+import { LEVELS, distance, friendlyRoute, makeLookup, validateMove, rating, score, pickPuzzle, dailyPuzzle, localDate, timeText, getDailyStreak, pointsForScore, pointsForRecord, emptySeries, addToSeries, restoreSeries, trialPoints, compareTrials, matchTotals, matchWinner, migratePuzzle, CATEGORY, DEFAULT_RULES, normalizeRules, wordAllowed, rulesLabel } from './engine.js';
 import { loadState,saveState } from './storage.js';
 
 let data=null, defs=null, lookup={}, screen='menu', loading=true, error='', saveError='', dictionaryNotice='', offlineReady=false;
-let today=localDate(), now=Date.now(), settings={theme:'system',keyboard:true,history:false}, records=[], session=null, match=null, trial=null, endlessResult=null;
+let today=localDate(), now=Date.now(), settings={theme:'system',keyboard:true,history:false,dictionaryRules:DEFAULT_RULES}, records=[], session=null, match=null, trial=null, endlessResult=null;
 let selected=0, chosenLength='auto', endlessStyle='fixed', duration=120, matchStyle='score', matchRounds=3, player1='Player 1',player2='Player 2';
 let current='',draft='',cursor=0,feedback='',historyOpen=false,result=null,review=null, archiveDate=today, setupMode='endless', pending=null,confirmText='';
 let recent=[], installPrompt=null;
@@ -12,16 +12,17 @@ const keyRows=['QWERTYUIOP','ASDFGHJKL','ZXCVBNM'];
 const modes=[{id:'endless',title:'Endless',desc:'Untimed puzzles'},{id:'trial',title:'Time trial',desc:'Solve against the clock'},{id:'pass',title:'Pass & play',desc:'Two players, one device'}];
 $: graph=session&&data?data.graphs[session.puzzle.length]:null;
 $: reviewPath=review&&data?optimal(review.puzzle):[];
-$: definition=graph&&defs&&current?defs[session.puzzle.length]?.[lookup[session.puzzle.length]?.get(current)]?.[0]:null;
+$: definition=graph&&defs&&current?defs[session.puzzle.length]?.[lookup[session.puzzle.length]?.get(current)]?.find(d=>!d.slang||normalizeRules(session.puzzle.rules)&CATEGORY.SLANG):null;
 $: elapsed=session?Math.max(0,Math.floor(((session.ended||now)-session.started)/1000)):0;
 $: remaining=trial?Math.max(0,Math.ceil((trial.deadline-now)/1000)):0;
+$: customWordCount=data?Object.values(data.graphs).reduce((sum,g)=>sum+g.words.filter((w,i)=>wordAllowed(g,i,settings.dictionaryRules)).length,0):0;
 $: dailyCompleted=records.filter(r=>r.mode==='daily'&&r.date===today&&r.official&&r.solved).length;
 $: if(settings){document.documentElement.dataset.theme=settings.theme;document.documentElement.style.colorScheme=settings.theme==='system'?'light dark':settings.theme;document.querySelector('meta[name=theme-color]')?.setAttribute('content',settings.theme==='dark'||(settings.theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches)?'#20251f':'#f6f4ed');}
 $: lengths=data?[...new Set(data.pools[selected]?.map(p=>p.length)||[])].sort((a,b)=>a-b):[];
 $: if(chosenLength!=='auto'&&lengths.length&&!lengths.includes(Number(chosenLength)))chosenLength='auto';
 function snapshot(){return {settings,records,session,match,trial,recent,endlessResult};}
 function loadProgress(s){
- settings={...settings,...s.settings};records=s.records||[];session=s.session||null;match=s.match||null;trial=s.trial||null;recent=s.recent||[];endlessResult=s.endlessResult||null;
+ settings={...settings,...s.settings,dictionaryRules:normalizeRules(s.settings?.dictionaryRules)};records=s.records||[];session=s.session||null;match=s.match||null;trial=s.trial||null;recent=s.recent||[];endlessResult=s.endlessResult||null;
  records=records.map(r=>r.mode==='trial-summary'?{...r,totalPoints:trialPoints(r,records)}:r);
  if(trial)trial={...trial,totalPoints:trialPoints(trial,records),dictionary:trial.dictionary===data.version?data.version:'mixed'};
  if(session?.mode==='endless')session={...session,series:restoreSeries(session,records)};
@@ -83,16 +84,17 @@ function startDaily(level,date=today){
 }
 function statusDaily(level,date=today){const r=records.find(r=>r.mode==='daily'&&r.date===date&&r.puzzle.difficulty===level&&r.official);return r?(r.solved?'✓ Solved':'Attempted'):session?.mode==='daily'&&session.date===date&&session.puzzle.difficulty===level?'In progress':'';}
 function setup(mode){setupMode=mode;selected=0;chosenLength='auto';navigate('setup');}
-function pick(level=selected,length=chosenLength){return pickPuzzle(data,level,length,recent);}
+function pick(level=selected,length=chosenLength,rules=DEFAULT_RULES){return pickPuzzle(data,level,length,recent,Math.random,rules);}
 function startSetup(){
  const level=setupMode==='endless'&&endlessStyle==='mixed'?Math.floor(Math.random()*5):selected;
- let p=pick(level);
- if(!p&&endlessStyle==='mixed')p=pick(selected);
+ const rules=setupMode==='trial'?DEFAULT_RULES:normalizeRules(settings.dictionaryRules);
+ let p=pick(level,chosenLength,rules);
+ if(!p&&endlessStyle==='mixed')p=pick(selected,chosenLength,rules);
  if(!p){feedback='No puzzles available for that word length.';return;}
  abandonCurrent(()=>{
   if(setupMode==='endless')begin(p,'endless',{style:endlessStyle,lengthChoice:chosenLength,level,round:1,series:emptySeries()});
   else if(setupMode==='trial'){trial={deadline:Date.now()+duration*1000,duration,started:Date.now(),level:selected,lengthChoice:chosenLength,dictionary:data.version,solved:0,totalPoints:0,skips:0,lastSolvedAt:0};begin(p,'trial');}
-  else {match={style:matchStyle,players:[player1.trim()||'Player 1',player2.trim()||'Player 2'],puzzle:p,turn:0,results:[],rounds:[],round:1,roundCount:matchRounds,level:selected,lengthChoice:chosenLength,winner:null};startMatchTurn();}
+  else {match={style:matchStyle,players:[player1.trim()||'Player 1',player2.trim()||'Player 2'],puzzle:p,turn:0,results:[],rounds:[],round:1,roundCount:matchRounds,level:selected,lengthChoice:chosenLength,rules,winner:null};startMatchTurn();}
  });
 }
 function resume(){
@@ -112,16 +114,16 @@ function keydown(e){if(screen!=='game'||pending||e.ctrlKey||e.metaKey||e.altKey|
 function submit(){
  if(!session||!graph)return;
  if(trial&&Date.now()>=trial.deadline){finishTrial();return;}
- const msg=validateMove(graph,lookup[session.puzzle.length],current,draft,session.history,session.duel);
+ const msg=validateMove(graph,lookup[session.puzzle.length],current,draft,session.history,session.duel,session.puzzle.rules);
  if(msg){feedback=msg;return;}
  current=draft;session={...session,history:[...session.history,current],moves:session.moves+1};cursor=0;feedback='';
  if(current===session.puzzle.target){completePuzzle();return;}
- if(session.duel){let next=1-session.turn;session={...session,turn:next};match={...match,turn:next};if(!graph.edges[lookup[session.puzzle.length].get(current)].some(i=>!session.history.includes(graph.words[i]))){finishRound(1-next,'No legal move remaining');return;}}
+ if(session.duel){let next=1-session.turn;session={...session,turn:next};match={...match,turn:next};if(!graph.edges[lookup[session.puzzle.length].get(current)].some(i=>wordAllowed(graph,i,session.puzzle.rules)&&!session.history.includes(graph.words[i]))){finishRound(1-next,'No legal move remaining');return;}}
  persist();
 }
 function undo(){if(!session||session.duel||session.history.length<=1)return;session={...session,history:session.history.slice(0,-1)};current=session.history.at(-1);draft=current;cursor=0;feedback='Move undone. Its cost still counts.';persist();}
-function hint(){if(!graph||session.mode==='trial'||session.duel||(session.mode==='pass'&&match?.style==='speed'))return;const ids=friendlyRoute(graph,lookup[session.puzzle.length].get(current),lookup[session.puzzle.length].get(session.puzzle.target));if(!ids||ids.length<2){feedback='No route available.';return;}session={...session,hints:session.hints+1};feedback='Try '+graph.words[ids[1]].toLowerCase()+'.';persist();}
-function optimal(p){const g=data.graphs[p.length],l=lookup[p.length];if(!g||!l?.has(p.start)||!l.has(p.target))return [];return (friendlyRoute(g,l.get(p.start),l.get(p.target))||[]).map(i=>g.words[i]);}
+function hint(){if(!graph||session.mode==='trial'||session.duel||(session.mode==='pass'&&match?.style==='speed'))return;const ids=friendlyRoute(graph,lookup[session.puzzle.length].get(current),lookup[session.puzzle.length].get(session.puzzle.target),i=>wordAllowed(graph,i,session.puzzle.rules));if(!ids||ids.length<2){feedback='No route available.';return;}session={...session,hints:session.hints+1};feedback='Try '+graph.words[ids[1]].toLowerCase()+'.';persist();}
+function optimal(p){const g=data.graphs[p.length],l=lookup[p.length];if(!g||!l?.has(p.start)||!l.has(p.target))return [];return (friendlyRoute(g,l.get(p.start),l.get(p.target),i=>wordAllowed(g,i,p.rules))||[]).map(i=>g.words[i]);}
 function record(solved,reason=''){
  const p=session.puzzle;const r={id:Date.now()+'-'+Math.random().toString(36).slice(2,8),mode:session.mode,puzzle:p,history:[...session.history],moves:session.moves,hints:session.hints,seconds:Math.floor((Date.now()-session.started)/1000),score:score(session.moves,session.hints,p),solved,date:session.date||today,official:!!session.official,countsForStreak:!!session.official&&session.date===localDate(),reason,style:session.style,lengthChoice:session.lengthChoice,round:session.round??match?.round,player:session.player};
  r.points=pointsForRecord(r);
@@ -152,7 +154,7 @@ function giveUp(){
 }
 function advanceEndless(){
  let lvl=result.puzzle.difficulty;if(result.style==='progressive')lvl=Math.min(4,lvl+(result.solved?1:0));if(result.style==='mixed')lvl=Math.floor(Math.random()*5);
- let p=pick(lvl,result.lengthChoice||'auto')||pick(lvl,'auto');
+ let p=pick(lvl,result.lengthChoice||'auto',result.puzzle.rules)||pick(lvl,'auto',result.puzzle.rules);
  if(!p){feedback='No puzzles available.';return;}
  const old=result;endlessResult=null;
  begin(p,'endless',{style:old.style||'fixed',lengthChoice:old.lengthChoice||'auto',level:lvl,round:(old.round||1)+1,series:old.series||emptySeries()});
@@ -182,7 +184,7 @@ function finishRound(winner,reason){
  match={...match,between:true};persist();navigate('roundResult');
 }
 function nextMatchRound(){
- const p=pick(match.level,match.lengthChoice);
+ const p=pick(match.level,match.lengthChoice,match.rules??match.puzzle.rules);
  if(!p){feedback='No puzzles available for the next round.';return;}
  const round=match.round+1;
  match={...match,puzzle:p,round,turn:(round-1)%2,results:[],winner:null,reason:'',between:false,handover:true};session=null;persist();navigate('handover');
@@ -200,6 +202,7 @@ function matchStanding(style,t,roundCount){
 }
 function openReview(r){review=r;navigate('review');}
 function shareResult(){if(!result?.puzzle)return;const r=result;const txt='Worddrift · '+LEVELS[r.puzzle.difficulty]+' '+r.date+'\n'+(r.solved?rating(r.score)+' · '+r.moves+' moves'+(r.hints?' + '+r.hints+' '+(r.hints===1?'hint':'hints'):''):'Unsolved')+' · '+timeText(r.seconds)+'\n'+(r.mode==='endless'?pointsForRecord(r)+' points · ':'')+'Goal: '+(r.puzzle.reference+2)+'\n'+window.location.href.split('#')[0];if(navigator.share)navigator.share({text:txt}).catch(()=>{});else navigator.clipboard?.writeText(txt).then(()=>feedback='Copied to clipboard.').catch(()=>feedback='Could not copy result.');}
+function changeDictionaryRule(bit,value){const rules=normalizeRules(settings.dictionaryRules);changeSetting('dictionaryRules',value?rules|bit:rules&~bit);}
 function changeSetting(name,value){settings={...settings,[name]:value};persist();}
 function downloadBackup(){const blob=new Blob([JSON.stringify({version:1,...snapshot()},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='worddrift-backup-'+today+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 async function restoreBackup(e){try{const obj=JSON.parse(await e.target.files?.[0]?.text());if(obj.version!==1||!Array.isArray(obj.records)||!obj.settings)throw Error();ask('Replace local progress with this backup?',()=>{loadProgress(obj);hydrateGame();persist();feedback='Backup restored.';});}catch{feedback='This is not a valid Worddrift backup.';}e.target.value='';}
@@ -239,6 +242,7 @@ function trialGroups(){const groups=new Map();for(const r of records.filter(r=>r
  <label class="field">Word length <select bind:value={chosenLength}><option value="auto">Any length</option>{#each lengths as len}<option value={len}>{len} letters</option>{/each}</select></label>
  {#if setupMode==='trial'}<label class="field">Duration <select bind:value={duration}>{#each [60,120,180,300] as secs}<option value={secs}>{secs/60} {secs===60?'minute':'minutes'}</option>{/each}</select></label><p class="muted">No hints. Skipping costs 5 seconds. The clock keeps running when you leave.</p>{/if}
  {#if setupMode==='pass'}<label class="field">Match type <select bind:value={matchStyle}><option value="score">Score match</option><option value="speed">Speed race</option><option value="duel">Duel</option></select></label><label class="field">Rounds <select bind:value={matchRounds}>{#each [1,3,5,10] as n}<option value={n}>{n} {n===1?'round':'rounds'}</option>{/each}</select></label><label class="field">First player <input bind:value={player1} maxlength="24"/></label><label class="field">Second player <input bind:value={player2} maxlength="24"/></label><p class="muted">{matchStyle==='duel'?'Take turns changing a letter. No repeats, hints or undo.':matchStyle==='speed'?'Both players solve the same puzzle. Fastest time wins; no hints.':'Both players solve the same puzzle. Highest cumulative points wins.'}</p>{/if}
+ <p class="muted">{setupMode==='trial'?'Fixed dictionary rules':rulesLabel(settings.dictionaryRules)}</p>
  <button class="primary" onclick={startSetup}>Start playing <span>→</span></button>
  </section>
 {:else if screen==='game'&&session}
@@ -278,8 +282,12 @@ function trialGroups(){const groups=new Map();for(const r of records.filter(r=>r
  <section class="panel"><h2>Recent puzzles</h2>{#each records.filter(r=>r.puzzle&&r.history).slice(0,20) as r}<button class="list-row full" onclick={()=>openReview(r)}><span>{r.puzzle.start.toLowerCase()} → {r.puzzle.target.toLowerCase()}<small>{LEVELS[r.puzzle.difficulty]} · {r.date}</small></span><strong>{r.solved?rating(r.score):'Unsolved'} ›</strong></button>{:else}<p class="muted">Complete a puzzle to see it here.</p>{/each}</section>
 {:else if screen==='settings'}
  <button class="back" onclick={menu}>← Home</button><h1 class="page-title">Settings</h1><section class="panel config"><h2>Appearance</h2><label class="field">Theme <select value={settings.theme} onchange={e=>changeSetting('theme',e.target.value)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><label class="toggle">On-screen keyboard <input type="checkbox" checked={settings.keyboard} onchange={e=>changeSetting('keyboard',e.target.checked)}/></label><label class="toggle">Expand history in game <input type="checkbox" checked={settings.history} onchange={e=>changeSetting('history',e.target.checked)}/></label></section>
- <section class="panel config"><h2>Progress & backup</h2><p class="muted">Progress is saved on this device. Google Drive sync is planned; manual backup is available now.</p><button class="secondary" onclick={downloadBackup}>Export backup</button><label class="secondary file-button">Import backup<input type="file" accept=".json,application/json" onchange={restoreBackup}/></label><button class="secondary" onclick={install}>{installPrompt?'Install Worddrift':'Add to home screen'}</button><button class="textbutton danger" onclick={()=>ask('Delete all local progress and settings?',()=>{settings={theme:'system',keyboard:true,history:false};records=[];session=null;trial=null;match=null;endlessResult=null;recent=[];dictionaryNotice='';persist();feedback='Local progress reset.';})}>Reset progress</button></section>
- <section class="panel"><h2>Dictionary</h2><p class="muted">{Object.values(data.graphs).reduce((sum,g)=>sum+g.words.length,0).toLocaleString()} words from the English Speller Database, SCOWL and WordNet, including regional forms and common inflections. Puzzles use familiarity-based difficulty, while any permitted word is valid. Offensive words are excluded from play and hints where identified. Category filters remain a work in progress.</p><a class="textbutton" href="./data/DICTIONARY-SOURCES.txt" target="_blank" rel="noreferrer">Dictionary attribution ↗</a></section>
+ <section class="panel config"><h2>Progress & backup</h2><p class="muted">Progress is saved on this device. Google Drive sync is planned; manual backup is available now.</p><button class="secondary" onclick={downloadBackup}>Export backup</button><label class="secondary file-button">Import backup<input type="file" accept=".json,application/json" onchange={restoreBackup}/></label><button class="secondary" onclick={install}>{installPrompt?'Install Worddrift':'Add to home screen'}</button><button class="textbutton danger" onclick={()=>ask('Delete all local progress and settings?',()=>{settings={theme:'system',keyboard:true,history:false,dictionaryRules:DEFAULT_RULES};records=[];session=null;trial=null;match=null;endlessResult=null;recent=[];dictionaryNotice='';persist();feedback='Local progress reset.';})}>Reset progress</button></section>
+ <section class="panel config"><h2>Dictionary</h2><p class="muted">{customWordCount.toLocaleString()} permitted words in custom games. Regional spellings, rare and scientific words remain included.</p>
+ <label class="toggle">Slang & colloquial words <input type="checkbox" checked={!!(settings.dictionaryRules&CATEGORY.SLANG)} onchange={e=>changeDictionaryRule(CATEGORY.SLANG,e.target.checked)}/></label>
+ <label class="toggle">Geographical names <input type="checkbox" checked={!!(settings.dictionaryRules&CATEGORY.GEO)} onchange={e=>changeDictionaryRule(CATEGORY.GEO,e.target.checked)}/></label>
+ <label class="toggle">Profanity & vulgar words <input type="checkbox" checked={!!(settings.dictionaryRules&CATEGORY.VULGAR)} onchange={e=>changeDictionaryRule(CATEGORY.VULGAR,e.target.checked)}/></label>
+ <p class="muted">Applies to new Endless and Pass &amp; Play sessions. Daily and Time Trial use fixed rules: slang on, places and profanity off. Identified discriminatory slurs, abbreviations, names and misspellings are excluded; classification is not exhaustive.</p><a class="textbutton" href="./data/DICTIONARY-SOURCES.txt" target="_blank" rel="noreferrer">Dictionary attribution ↗</a></section>
 {:else if screen==='how'}
  <button class="back" onclick={menu}>← Home</button><h1 class="page-title">How to play</h1><section class="panel how"><h2>One letter. One move.</h2><p>Change one letter at a time until you reach the target. Every new word must exist in the dictionary.</p><div class="example">{#each ['pear','bear','boar','boat'] as w,i}<div>{#each w.split('') as c,j}<span class:example-change={i>0&&c!==['pear','bear','boar','boat'][i-1][j]}>{c}</span>{/each}</div>{/each}</div><p>Invalid words do not cost a move. Undo puts you back one step without refunding the move. Hints affect your rating.</p><h2>Beat the goal</h2><p>Reach the target using fewer moves than the goal for a stronger rating. Hints count towards the rating. Daily puzzles show the rating alone; Endless, Time Trial and Score Match award points for completed puzzles.</p>{#each [-3,-2,-1,0,1,2,3] as s}<div class="list-row"><span>{rating(s)}</span><strong>{pointsForScore(s)} {pointsForScore(s)===1?'point':'points'}</strong></div>{/each}<div class="list-row"><span>Unsolved or skipped</span><strong>0 points</strong></div><button class="primary" onclick={()=>abandonCurrent(()=>begin(data.pools[0].find(p=>p.id==='v1-tutorial'),'practice'))}>Try the tutorial →</button></section>
 {/if}
