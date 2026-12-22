@@ -328,3 +328,13 @@ nav button:hover,.textbutton:hover,.back:hover { color: var(--ink); text-decorat
   .stat-grid strong { font-size: 23px; }
 }
 @media(prefers-reduced-motion: reduce) { * { transition: none!important; animation: none!important; } }
+.series-summary { text-align: left; border-top: 1px solid var(--line); padding-top: 13px; margin: 0 0 1px; }
+.series-summary h2 { font-size: 15px; color: var(--muted); margin-bottom: 7px; }
+.series-stats { display: flex; flex-wrap: wrap; gap: 7px 16px; font-size: 14px; color: var(--muted); }
+.series-stats strong { font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; }
+.match-score { align-items: baseline; }
+.match-score>span { text-align: right; }
+.game-meta { flex-wrap: wrap; }
+
+.end-session { justify-self: center; color: var(--muted); }
+.result-page h1,.match-score strong { overflow-wrap: anywhere; }

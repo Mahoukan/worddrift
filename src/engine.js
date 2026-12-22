@@ -56,3 +56,67 @@ export function getDailyStreak(records,today=localDate(),level=null,all=false){
   const d=new Date(today+'T12:00:00');let n=0;if(!qualifies(today))d.setDate(d.getDate()-1);
   while(qualifies(localDate(d))){n++;d.setDate(d.getDate()-1);}return n;
 }
+
+// Relative scores remain internal for rating and puzzle analysis. Public points are
+// awarded only upon completion, with a single point floor and seven point ceiling.
+export function pointsForScore(relative,solved=true){
+  if(!solved)return 0;
+  return Math.max(1,Math.min(7,4-relative));
+}
+export function pointsForRecord(record){
+  return record?.solved?pointsForScore(record.score):0;
+}
+export function emptySeries(){return {points:0,solved:0,played:0,skips:0,seconds:0,partial:false};}
+export function addToSeries(series,r){
+  return {...series,points:series.points+pointsForRecord(r),solved:series.solved+(r.solved?1:0),played:series.played+1,skips:series.skips+(r.reason==='skipped'?1:0),seconds:series.seconds+(r.seconds||0)};
+}
+// Reconstruct a pre-points Endless session only from the contiguous prior rounds.
+export function restoreSeries(session,records){
+  if(session?.series)return session.series;
+  let series=emptySeries(), expected=(session?.round||1)-1;
+  if(expected===0)return series;
+  for(const r of records){
+    if(expected===0)break;
+    if(r.mode!=='endless'||r.round!==expected||r.style!==session.style||String(r.lengthChoice)!==String(session.lengthChoice))break;
+    series=addToSeries(series,r);expected--;
+  }
+  series.partial=expected!==0;
+  return series;
+}
+// Legacy trial aggregates cannot uniquely recover bounded per-puzzle points.
+// Recover from exact constituent records when still present; otherwise mark unavailable.
+export function trialPoints(trial,records){
+  if(trial.totalPoints===null||Number.isFinite(trial.totalPoints))return trial.totalPoints;
+  if(!trial.solved)return 0;
+  if(!Number.isFinite(trial.started)||!Number.isFinite(trial.lastSolvedAt))return null;
+  const end=trial.started+trial.lastSolvedAt;
+  const solved=records.filter(r=>{
+    const at=Number(String(r.id||'').split('-')[0]);
+    return r.mode==='trial'&&r.solved&&at>=trial.started&&at<=end&&Number.isFinite(r.score);
+  });
+  return solved.length===trial.solved?solved.reduce((n,r)=>n+pointsForRecord(r),0):null;
+}
+export function compareTrials(a,b){
+  return b.solved-a.solved||b.totalPoints-a.totalPoints||a.skips-b.skips||a.lastSolvedAt-b.lastSolvedAt;
+}
+export function matchTotals(rounds){
+  const totals=[0,1].map(()=>({points:0,solved:0,seconds:0,moves:0,wins:0}));
+  for(const round of rounds){
+    if(round.winner===0||round.winner===1)totals[round.winner].wins++;
+    for(const [i,r] of (round.results||[]).entries()){
+      const player=r.player??i;
+      if(player!==0&&player!==1)continue;
+      const t=totals[player];
+      t.points+=pointsForRecord(r);
+      if(r.solved){t.solved++;t.seconds+=r.seconds;t.moves+=r.moves;}
+    }
+  }
+  return totals;
+}
+export function matchWinner(style,totals){
+  const [a,b]=totals;
+  const cmp=style==='duel'?b.wins-a.wins:
+    style==='speed'?b.solved-a.solved||a.seconds-b.seconds||a.moves-b.moves:
+    b.points-a.points||b.solved-a.solved||a.seconds-b.seconds;
+  return cmp===0?null:cmp<0?0:1;
+}

@@ -25,7 +25,7 @@ The production build generates the dictionary and puzzle graph from a pinned Wor
 - Five versioned daily puzzles, archive and local streaks.
 - Endless play with fixed, mixed and progressive difficulty.
 - Time trials with local, settings-specific leaderboards.
-- Local pass & play: score match, speed race and alternating duel.
+- Local pass & play: multi-round score match, speed race and alternating duel.
 - Word definitions, hints, undo, shortest-route review, scoring and basic statistics.
 - Editorial, typography-led responsive layout with selectable lowercase letters, light/dark/system themes, IndexedDB progress with local storage fallback, manual JSON backup and offline cache.
 
@@ -33,7 +33,7 @@ The production build generates the dictionary and puzzle graph from a pinned Wor
 
 WordNet 3.1 (Princeton University) is the starting dictionary. Its license is copied into the generated build at `data/WORDNET-LICENSE.txt`. The preview uses lower-case single-token lemmas of lengths 3–8 and a tiny original supplement. The build excludes explicit offensive, abbreviation and proper-instance entries where detected, but it does not guarantee that all undesirable categories or misspellings are removed. It does not include complete inflections, reliably classified slang, trademarks, geographical names, and word types. WordNet sense tag counts are a provisional familiarity proxy, not a calibrated frequency scale. The puzzle catalog is generated deterministically; daily assignments cover 2026–2030.
 
-Edges represent exactly one letter changed; wildcard buckets create adjacency lists. BFS computes actual shortest routes and reference routes restricted by a rough familiarity threshold. The move goal is the reference route plus two. Score is accepted moves plus hints minus goal.
+Edges represent exactly one letter changed; wildcard buckets create adjacency lists. BFS computes actual shortest routes and reference routes restricted by a rough familiarity threshold. The move goal is the reference route plus two. The internal relative score is accepted moves plus hints minus goal. Daily puzzles display only the word rating. Endless, Time Trial and Score Match award 7/6/5/4/3/2/1 points for Pathbreaker/Flawless/Sharp/On Target/Detour/Long Way/Scenic Route; unsolved or skipped puzzles earn zero. Time Trials rank by solved count then points, while Speed Race uses completion count and elapsed time and Duel uses round wins.
 
 ## Next milestones
 
