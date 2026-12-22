@@ -1,0 +1,5 @@
+const KEY='worddrift-preview-v1';
+function openDB(){return new Promise((resolve,reject)=>{const req=indexedDB.open(KEY,1);req.onupgradeneeded=()=>req.result.createObjectStore('state');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
+export async function loadState(){try{const db=await openDB();return await new Promise((resolve,reject)=>{const tx=db.transaction('state','readonly');const req=tx.objectStore('state').get('profile');req.onsuccess=()=>resolve(req.result||null);req.onerror=()=>reject(req.error);tx.oncomplete=()=>db.close();});}catch{try{return JSON.parse(localStorage.getItem(KEY));}catch{return null;}}}
+let queue=Promise.resolve();
+export function saveState(state){const copy=JSON.parse(JSON.stringify(state));queue=queue.catch(()=>{}).then(async()=>{try{localStorage.setItem(KEY,JSON.stringify(copy));}catch{}try{const db=await openDB();await new Promise((resolve,reject)=>{const tx=db.transaction('state','readwrite');tx.objectStore('state').put(copy,'profile');tx.oncomplete=()=>{db.close();resolve();};tx.onerror=()=>reject(tx.error);});}catch{if(!localStorage.getItem(KEY))throw Error('Storage unavailable');}});return queue;}

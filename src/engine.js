@@ -1,0 +1,58 @@
+export const LEVELS = ['Easy','Medium','Hard','Expert','Master'];
+export const RANGES = [[2,3],[4,5],[6,7],[8,10],[10,16]];
+export function distance(a,b) {
+  if (a.length!==b.length) return Infinity;
+  let n=0;for(let i=0;i<a.length;i++) if(a[i]!==b[i]) n++;
+  return n;
+}
+export function buildGraph(words) {
+  const buckets = new Map(), edges = words.map(()=>[]);
+  words.forEach((word,id)=>{for(let i=0;i<word.length;i++){const key=word.slice(0,i)+'*'+word.slice(i+1);if(!buckets.has(key))buckets.set(key,[]);buckets.get(key).push(id);}});
+  for(const bucket of buckets.values()) for(const a of bucket) for(const b of bucket) if(a!==b) edges[a].push(b);
+  return edges;
+}
+export function bfs(edges,start,allowed=()=>true) {
+  const dist=new Int32Array(edges.length).fill(-1), parent=new Int32Array(edges.length).fill(-1), q=new Int32Array(edges.length);
+  if(!Number.isInteger(start)||start<0||start>=edges.length||!allowed(start))return {dist,parent};
+  let head=0,tail=0;q[tail++]=start;dist[start]=0;
+  while(head<tail){const a=q[head++];for(const b of edges[a])if(dist[b]===-1&&allowed(b)){dist[b]=dist[a]+1;parent[b]=a;q[tail++]=b;}}
+  return {dist,parent};
+}
+export function route(edges,start,target,allowed=()=>true){
+  const {dist,parent}=bfs(edges,start,allowed);if(dist[target]===undefined||dist[target]<0)return null;
+  const result=[];for(let id=target;id!==-1;id=parent[id]) result.push(id);
+  return result.reverse();
+}
+export function makeLookup(graph){return new Map(graph.words.map((word,i)=>[word,i]));}
+export function rating(score){return score<=-3?'Pathbreaker':score===-2?'Flawless':score===-1?'Sharp':score===0?'On Target':score===1?'Detour':score===2?'Long Way':'Scenic Route';}
+export function score(moves,hints,puzzle){return moves+hints-(puzzle.reference+2);}
+export function validateMove(graph,lookup,current,draft,history=[],duel=false){
+  if(distance(current,draft)!==1)return 'Change exactly one letter.';
+  if(!lookup.has(draft))return 'That word is not in the preview dictionary.';
+  if(duel&&history.includes(draft))return 'That word has already been used.';
+  return '';
+}
+export function seedFrom(str){let h=2166136261;for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
+export function rng(seed){let s=seed>>>0;return()=>{s=(s+0x6D2B79F5)>>>0;let t=s;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return((t^(t>>>14))>>>0)/4294967296;};}
+export function localDate(d=new Date()){const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,'0'),day=String(d.getDate()).padStart(2,'0');return y+'-'+m+'-'+day;}
+export function timeText(seconds){const s=Math.max(0,Math.floor(seconds));return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');}
+export function pickPuzzle(data,level,length='auto',recent=[],random=Math.random){
+  const list=data.pools[level]||[];
+  const candidate=list.filter(p=>length==='auto'||String(p.length)===String(length));
+  const preferred=candidate.filter(p=>!recent.includes(p.id));
+  const available=preferred.length?preferred:candidate;
+  return available.length?available[Math.floor(random()*available.length)]:null;
+}
+export function dailyPuzzle(data,date,level){
+  const id=data.daily?.[date]?.[level];
+  return data.pools[level]?.find(p=>p.id===id)||null;
+}
+export function getDailyStreak(records,today=localDate(),level=null,all=false){
+  const days=new Map();
+  for(const r of records)if(r.mode==='daily'&&r.official&&r.solved&&r.countsForStreak&&(level===null||r.puzzle.difficulty===level)){
+    if(!days.has(r.date))days.set(r.date,new Set());days.get(r.date).add(r.puzzle.difficulty);
+  }
+  const qualifies=d=>days.has(d)&&(!all||days.get(d).size===5);
+  const d=new Date(today+'T12:00:00');let n=0;if(!qualifies(today))d.setDate(d.getDate()-1);
+  while(qualifies(localDate(d))){n++;d.setDate(d.getDate()-1);}return n;
+}
