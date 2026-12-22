@@ -132,8 +132,8 @@ test('released v4 dates preserve original IDs and scoring goals',()=>{
 test('category flags apply to validation, hints, reachable routes, and resumed games',()=>{
  const d=JSON.parse(fs.readFileSync('public/data/graph.json'));
  const has=(w,r)=>{const g=d.graphs[w.length];return wordAllowed(g,g.words.indexOf(w),r)};
- for(const w of ['ROSE','MIX','APP','BOT','WALLS','COLOUR','TUI','KAURI','HELL','BLAME','KNOW'])assert.ok(has(w,0),w);
- for(const w of ['JAMES','NASA','TEH','ALOT','SKYPE','MUZAK','GOOGLE','CAFFRE','POLACK','FAGGOT','III','ASAP']){if(d.graphs[w.length])assert.ok(!has(w,ALL_RULES),w);}
+ for(const w of ['ROSE','MIX','APP','BOT','WALLS','COLOUR','TUI','KAURI','HELL','BLAME','KNOW','LEWIS','VICTORIA','MORRIS','ENGLISH'])assert.ok(has(w,0),w);
+ for(const w of ['JAMES','NASA','TEH','ALOT','SKYPE','MUZAK','GOOGLE','JEW','JEWS','CAFFRE','POLACK','FAGGOT','III','ASAP']){if(d.graphs[w.length])assert.ok(!has(w,ALL_RULES),w);}
  for(const w of ['BRO','PWN','DOX','GONNA']){assert.ok(has(w,DEFAULT_RULES),w);assert.ok(!has(w,0),w);}
  for(const w of ['LONDON','INDIA','EUROPE','ALASKA']){assert.ok(!has(w,DEFAULT_RULES),w);assert.ok(has(w,DEFAULT_RULES|CATEGORY.GEO),w);}
  for(const w of ['WANKER','WANKERS','FUCK','CRAP','ARSE']){assert.ok(!has(w,DEFAULT_RULES),w);assert.ok(has(w,DEFAULT_RULES|CATEGORY.VULGAR),w);}

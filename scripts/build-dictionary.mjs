@@ -6,7 +6,7 @@ import {curated} from './curated-words.mjs';
 import {isBlocked,isRomanNumeral,offensiveGloss,abbreviationGloss,slurGloss} from './word-policy.mjs';
 
 import {excludeReviewed,lexicalized,slangReviewed,vulgarReviewed,genericTechnical,clinicalReviewed,geoReviewed} from './reviewed-words.mjs';
-const VERSION='dictionary-5';
+const VERSION='dictionary-6';
 const frequencyRank=new Map(frequencyWords.map((w,i)=>[w.toLowerCase(),i+1]));
 const familiarityOverrides=new Map(curated.filter(x=>Number.isInteger(x[3])).map(x=>[x[0],x[3]]));
 const dir=path.resolve('node_modules/wordnet-db/dict');
@@ -263,7 +263,7 @@ for(let length=3;length<=8;length++){
    for(const b of targets.slice(0,Math.min(4,5-(usage.get(a)||0)))){
     const key=[words[a],words[b]].sort().join(':');if(used.has(key))continue;used.add(key);
     usage.set(a,(usage.get(a)||0)+1);usage.set(b,(usage.get(b)||0)+1);
-    pools[level].push({id:'v5-'+level+'-'+words[a]+'-'+words[b],start:words[a],target:words[b],difficulty:level,length,reference:ref[b],optimal:all[b],dictionary:VERSION,rules:DEFAULT_RULES});
+    pools[level].push({id:'v6-'+level+'-'+words[a]+'-'+words[b],start:words[a],target:words[b],difficulty:level,length,reference:ref[b],optimal:all[b],dictionary:VERSION,rules:DEFAULT_RULES});
     if(++added>=160)break;
    }
    if(added>=160)break;
@@ -297,7 +297,7 @@ for(let d=start;d<=endDate;d.setUTCDate(d.getUTCDate()+1)){
   }
   const [lo,hi]=TYPICAL_LENGTHS[level];const pool=items.filter(p=>p.length>=lo&&p.length<=hi);
   const list=pool.length?pool:items;if(!list.length)throw Error('No puzzles for level '+level);
-  return list[Math.floor(rng(seedFrom('daily-v5:'+key+':'+level))()*list.length)].id;
+  return list[Math.floor(rng(seedFrom('daily-v6:'+key+':'+level))()*list.length)].id;
  });
 }
 if(replaced){fs.writeFileSync('.dictionary-cache/failed-graph.json',JSON.stringify({version:VERSION,graphs}));throw Error('Published daily assignments require review: '+replaced);}

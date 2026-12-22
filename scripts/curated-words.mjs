@@ -3,6 +3,17 @@
 // These are manually reviewed lexical entries, not raw corpus tokens.
 // [word, part of speech, definition, optional familiarity band (0 = very common)]
 export const curated = [
+ ['english','noun','Side spin imparted to a ball in billiards or a similar game.'],
+ ['lewis','noun','A device used by stonemasons for lifting heavy blocks of stone.'],
+ ['victoria','noun','A four-wheeled horse-drawn carriage with a folding hood.'],
+ ['morris','noun','A traditional English folk dance performed by a group of dancers.'],
+ ['roger','interjection','An acknowledgement that a radio message has been received.'],
+ ['hong','noun','Historically, a trading establishment or merchant house in China.'],
+ ['mid','adjective','Situated in or near the middle.',1],
+ ['tho','conjunction','Informal written form of though.'],
+ ['hon','noun','An informal term of affection, short for honey.'],
+ ['hons','noun','Plural of hon.'],
+
  ['sex','noun','A biological classification relating to reproductive characteristics.',0],
  ['sexes','noun','Plural of sex.'],
  ['penis','noun','An external organ of the male reproductive and urinary systems.'],

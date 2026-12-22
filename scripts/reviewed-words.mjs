@@ -1,7 +1,7 @@
 // Explicit lexical review decisions. Only ordinary meanings may override a
 // coincidental capitalised spelling. No automatic case-folding of proper names.
 export const excludeReviewed = new Set([
- 'caffre','caffres','polack','polacks','kaffir','kaffirs','pikey','pikeys',
+ 'jew','jews','jewed','jewing','caffre','caffres','polack','polacks','kaffir','kaffirs','pikey','pikeys',
  'muzak','google','googles','googled','googling','jello','jellos','realtor','realtors','levis','theelin','theelins','aqualung','aqualungs','skype','skyped','skypes','skyping','alundum','centrex','veronal','lilly','lillys',
  'multi','enzed','asap','lol','lols','lmao','rofl','nvm','tbh','idk','imo','imho','omg','www','yolo','fomo'
 ]);
@@ -10,7 +10,7 @@ export const excludeReviewed = new Set([
 export const lexicalized = new Set(['app','apps','bot','bots','laser','lasers','radar','radars','sonar','sonars','scuba','bio','bios']);
 export const slangReviewed = new Set([
  'bro','bros','bruv','bruvs','cig','cigs','dox','doxx','doxed','doxxed','doxes','doxxes','doxing','doxxing',
- 'pwn','pwns','pwned','pwning','gonna','wanna','gotta','dunno','lemme','gimme','sorta','kinda','betcha','innit','nah','yep','yup','gawd','woop','sus','suss','noob','noobs','newbie','newbies','simp','simps','camo','carb','carbs','repo','repos','bloke','blokes','yucky','tush','tushes','betcha'
+ 'pwn','pwns','pwned','pwning','gonna','wanna','gotta','dunno','lemme','gimme','sorta','kinda','betcha','innit','nah','yep','yup','gawd','woop','sus','suss','noob','noobs','newbie','newbies','simp','simps','camo','carb','carbs','repo','repos','bloke','blokes','yucky','tush','tushes','betcha','tho','hon','hons'
 ]);
 // Only reviewed vulgar or profane words are optional. The much broader
 // exclusion list (including discriminatory slurs) is NEVER made available.
