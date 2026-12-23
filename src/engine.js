@@ -24,15 +24,18 @@ export function buildGraph(words) {
   for(const bucket of buckets.values()) for(const a of bucket) for(const b of bucket) if(a!==b) edges[a].push(b);
   return edges;
 }
-export function bfs(edges,start,allowed=()=>true) {
+export function bfs(edges,start,allowed=()=>true,stopAt) {
   const dist=new Int32Array(edges.length).fill(-1), parent=new Int32Array(edges.length).fill(-1), q=new Int32Array(edges.length);
   if(!Number.isInteger(start)||start<0||start>=edges.length||!allowed(start))return {dist,parent};
   let head=0,tail=0;q[tail++]=start;dist[start]=0;
-  while(head<tail){const a=q[head++];for(const b of edges[a])if(dist[b]===-1&&allowed(b)){dist[b]=dist[a]+1;parent[b]=a;q[tail++]=b;}}
+  if(start===stopAt)return {dist,parent};
+  // All vertices at strictly smaller distance have already been discovered
+  // when the goal is first found, preserving shortest-path tie breaking.
+  while(head<tail){const a=q[head++];for(const b of edges[a])if(dist[b]===-1&&allowed(b)){dist[b]=dist[a]+1;parent[b]=a;q[tail++]=b;if(b===stopAt)return {dist,parent};}}
   return {dist,parent};
 }
 export function route(edges,start,target,allowed=()=>true){
-  const {dist,parent}=bfs(edges,start,allowed);if(dist[target]===undefined||dist[target]<0)return null;
+  const {dist,parent}=bfs(edges,start,allowed,target);if(dist[target]===undefined||dist[target]<0)return null;
   const result=[];for(let id=target;id!==-1;id=parent[id]) result.push(id);
   return result.reverse();
 }
@@ -74,7 +77,7 @@ function routeByDistance(graph,start,target,dist){
 }
 export function friendlyRoute(graph,start,target,allowed=i=>!graph.categories||wordAllowed(graph,i)){
   if(!Number.isInteger(start)||!allowed(start)||!Number.isInteger(target)||!allowed(target))return null;
-  return routeByDistance(graph,start,target,bfs(graph.edges,target,allowed).dist);
+  return routeByDistance(graph,start,target,bfs(graph.edges,target,allowed,start).dist);
 }
 // A hint is not necessarily an optimal route. First determine the true shortest
 // distance with the player's settings. Then prefer the lowest vocabulary band
@@ -83,7 +86,7 @@ export function friendlyRoute(graph,start,target,allowed=i=>!graph.categories||w
 export function hintRoute(graph,start,target,{rules=DEFAULT_RULES,level=0,remainingMoves=Infinity}={}){
   const allowed=i=>wordAllowed(graph,i,rules);
   if(!allowed(start)||!allowed(target))return null;
-  const all=bfs(graph.edges,target,allowed).dist;
+  const all=bfs(graph.edges,target,allowed,start).dist;
   const shortest=all[start];
   if(shortest<0)return null;
   if(shortest===0)return [start];
@@ -96,7 +99,7 @@ export function hintRoute(graph,start,target,{rules=DEFAULT_RULES,level=0,remain
       const prefer=i=>allowed(i)&&(i===start||i===target||
         (!graph.defined||graph.defined[i])&&(graph.familiarity?.[i]??0)<=band&&
         (!avoidOptional||!((graph.categories?.[i]||0)&(CATEGORY.VULGAR|CATEGORY.GEO))));
-      const dist=bfs(graph.edges,target,prefer).dist;
+      const dist=bfs(graph.edges,target,prefer,start).dist;
       if(dist[start]>=0&&dist[start]<=budget)return routeByDistance(graph,start,target,dist);
     }
   }
@@ -104,7 +107,17 @@ export function hintRoute(graph,start,target,{rules=DEFAULT_RULES,level=0,remain
   // than abandon a solvable game or charge the player for a needless detour.
   return routeByDistance(graph,start,target,all);
 }
-export function makeLookup(graph){return new Map(graph.words.map((word,i)=>[word,i]));}
+const lookupCache=new WeakMap();
+export function makeLookup(graph){
+ let lookup=lookupCache.get(graph);
+ if(!lookup){lookup=new Map();for(let i=0;i<graph.words.length;i++)lookup.set(graph.words[i],i);lookupCache.set(graph,lookup);}
+ return lookup;
+}
+export function permittedWordCount(data,rules=DEFAULT_RULES){
+ const mask=~normalizeRules(rules);
+ if(Array.isArray(data.categoryCounts))return data.categoryCounts.reduce((n,count,category)=>n+((category&mask)===0?count:0),0);
+ return Object.values(data.graphs).reduce((n,g)=>n+g.words.reduce((sum,_,i)=>sum+Number(wordAllowed(g,i,rules)),0),0);
+}
 export function rating(score){return score<=-3?'Pathbreaker':score===-2?'Flawless':score===-1?'Sharp':score===0?'On Target':score===1?'Detour':score===2?'Long Way':'Scenic Route';}
 export function score(moves,hints,puzzle){return moves+hints-(puzzle.reference+2);}
 export function validateMove(graph,lookup,current,draft,history=[],duel=false,rules=DEFAULT_RULES){
@@ -130,15 +143,14 @@ export function pickPuzzle(data,level,length='auto',recent=[],random=Math.random
   // Recalculate both the true shortest route and the defined familiarity route
   // for the actual rules used. A default pool is a source of endpoints, never
   // proof of reachability after a category is switched off.
-  const remaining=available.slice(), cache=new Map();
+  const remaining=available.slice();
   for(let tries=0;remaining.length&&tries<100;tries++){
     const [p]=remaining.splice(Math.floor(random()*remaining.length),1), g=data.graphs[p.length];
-    if(!cache.has(p.length))cache.set(p.length,makeLookup(g));
-    const l=cache.get(p.length),a=l.get(p.start),b=l.get(p.target);
+    const l=makeLookup(g),a=l.get(p.start),b=l.get(p.target);
     const allow=i=>wordAllowed(g,i,rules);
     const refAllow=i=>allow(i)&&(!g.defined||g.defined[i])&&g.familiarity[i]<=REFERENCE_BANDS[level];
     if(!refAllow(a)||!refAllow(b))continue;
-    const optimal=bfs(g.edges,a,allow).dist[b],refDist=bfs(g.edges,a,refAllow).dist,reference=refDist[b],extra=reference-distance(p.start,p.target);
+    const optimal=bfs(g.edges,a,allow,b).dist[b],refDist=bfs(g.edges,a,refAllow,b).dist,reference=refDist[b],extra=reference-distance(p.start,p.target);
     if(optimal<MIN_OPTIMAL[level]||reference<RANGES[level][0]||reference>RANGES[level][1]||reference-optimal>MAX_SHORTCUTS[level]||extra>MAX_EXTRA_CHANGES[level])continue;
     if(level===0&&extra>0&&shortestPathMultiplicity(g.edges,refDist,a)[b]<2)continue;
     return {...p,optimal,reference,rules};
@@ -232,7 +244,7 @@ export function migratePuzzle(data,puzzle,history=[]){
   const allowed=w=>wordAllowed(graph,lookup.get(w),rules);
   if(!allowed(puzzle.start)||!allowed(puzzle.target)||history.some((w,i)=>!allowed(w)||(i>0&&distance(history[i-1],w)!==1)))return null;
   if(puzzle.dictionary===data.version)return puzzle;
-  const optimal=bfs(graph.edges,lookup.get(puzzle.start),i=>wordAllowed(graph,i,rules)).dist[lookup.get(puzzle.target)];
+  const optimal=bfs(graph.edges,lookup.get(puzzle.start),i=>wordAllowed(graph,i,rules),lookup.get(puzzle.target)).dist[lookup.get(puzzle.target)];
   if(optimal<0)return null;
   const archived=rules===DEFAULT_RULES?data.dailyArchive?.[puzzle.id]:null;
   return {...puzzle,dictionary:data.version,rules,optimal,reference:archived?.reference??Math.max(puzzle.reference,optimal)};

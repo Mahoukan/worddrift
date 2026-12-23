@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "data": "python3 scripts/prepare-expanded-lexicons.py && python3 scripts/prepare-definition-supplement.py && node scripts/build-dictionary.mjs",
+    "data": "python3 scripts/prepare-expanded-lexicons.py && python3 scripts/prepare-definition-supplement.py && node scripts/build-dictionary.mjs && node scripts/pack-dictionary.mjs",
     "dev": "npm run data && vite --host 0.0.0.0",
     "build": "npm run data && vite build && node scripts/build-sw.mjs",
     "preview": "vite preview --host 0.0.0.0",

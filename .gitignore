@@ -5,3 +5,5 @@ public/data/*.txt
 .env*
 
 .dictionary-cache/
+
+src/generated-dictionary.js

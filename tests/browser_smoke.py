@@ -3,7 +3,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
-import os, shutil
+import os, shutil, re, json
 
 class QuietHandler(SimpleHTTPRequestHandler):
  def log_message(self, format, *args): pass
@@ -203,12 +203,80 @@ with sync_playwright() as p:
  no_overflow('desktop XL')
  # Wait for offline precache and reload with network disabled.
  page.wait_for_function("navigator.serviceWorker.controller !== null",timeout=45000)
+ assert page.evaluate("caches.open('worddrift-dictionary-v1').then(c=>c.keys()).then(keys=>keys.filter(k=>k.url.endsWith('.json')).length)")==13
  ctx.set_offline(True)
  page.reload(wait_until='domcontentloaded')
  expect(page.get_by_role('heading',name='Daily puzzles')).to_be_visible(timeout=45000)
+ expect(page.get_by_text('Available offline',exact=True)).to_be_visible(timeout=15000)
  page.get_by_role('button',name='Continue playing').click()
  expect(page.locator('.word-editor')).to_be_visible()
+ expect(page.locator('.definition .part')).to_be_visible(timeout=10000)
+ # Open a different word-length pack while completely offline.
+ page.get_by_role('button',name='Worddrift home').click()
+ page.get_by_role('button',name='Endless',exact=False).click()
+ page.get_by_label('Word length',exact=True).select_option(label='3 letters')
+ page.get_by_role('button',name='Start playing').click()
+ page.get_by_role('dialog',name='Are you sure?').get_by_role('button',name='Confirm').click()
+ expect(page.locator('.word-editor .letter')).to_have_count(3)
+ expect(page.locator('.definition .part')).to_be_visible(timeout=10000)
  assert not errors,errors
  print('PASS: keyboard, touch, dialogs, optional feedback, persisted settings, official daily warnings, custom colour validation, narrow/landscape/desktop layout, offline resume.')
+ # A cold app with definition requests blocked still loads and can play.
+ cold=browser.new_context(viewport={'width':390,'height':844},service_workers='block')
+ cp=cold.new_page()
+ definition_requests=[]
+ pattern=re.compile(r'/data/(?:wiktionary-)?definitions-[3-8]\.')
+ def block_definition(route):
+  definition_requests.append(route.request.url);route.abort()
+ cp.route(pattern,block_definition)
+ cp.goto(URL,wait_until='domcontentloaded')
+ expect(cp.get_by_role('heading',name='Daily puzzles')).to_be_visible(timeout=45000)
+ assert not definition_requests,definition_requests
+ cp.get_by_role('button',name='How to play').click()
+ cp.get_by_role('button',name='Try the tutorial').click()
+ expect(cp.locator('.definition')).to_contain_text('Definition unavailable.')
+ assert len(definition_requests)==2,definition_requests
+ cp.unroute(pattern,block_definition)
+ cp.get_by_role('button',name='Retry definition').click()
+ expect(cp.locator('.definition .part')).to_be_visible(timeout=10000)
+ cp.locator('.letter').first.press('b')
+ cp.locator('.letter').first.press('Enter')
+ expect(cp.locator('.game-meta')).to_contain_text('1 move')
+ cold.close()
+ # Real IndexedDB migration from the prior monolithic profile.
+ legacy=browser.new_context(viewport={'width':390,'height':844},service_workers='block')
+ lp=legacy.new_page()
+ lp.goto(URL+'data/report.json')
+ old={'settings':{'theme':'forest','keyboard':True,'history':False,'dictionaryRules':1},'records':[{'id':'legacy-attempt','mode':'practice','puzzle':{'id':'v1-tutorial','start':'PEAR','target':'BOAT','difficulty':0,'length':4,'reference':3,'optimal':3,'dictionary':'dictionary-8'},'history':['PEAR','BEAR','BOAR','BOAT'],'moves':3,'hints':0,'seconds':20,'score':-2,'solved':True,'date':'2026-12-22','official':False}],'session':None,'match':None,'trial':None,'recent':[],'endlessResult':None}
+ lp.evaluate("""async value=>{
+  localStorage.setItem('worddrift-preview-v1',JSON.stringify(value));
+  const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('worddrift-preview-v1',1);req.onupgradeneeded=()=>req.result.createObjectStore('state');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+  await new Promise((resolve,reject)=>{const tx=db.transaction('state','readwrite');tx.objectStore('state').put(value,'profile');tx.oncomplete=resolve;tx.onerror=reject;});db.close();
+ }""",old)
+ lp.goto(URL,wait_until='domcontentloaded')
+ expect(lp.get_by_role('heading',name='Daily puzzles')).to_be_visible(timeout=45000)
+ lp.get_by_role('button',name='Statistics',exact=True).click()
+ expect(lp.get_by_role('button',name=re.compile('pear → boat'))).to_be_visible()
+ lp.get_by_role('button',name='How to play').click()
+ lp.get_by_role('button',name='Try the tutorial').click()
+ expect(lp.locator('.word-editor')).to_be_visible()
+ checkpoint=lp.evaluate("localStorage.getItem('worddrift-preview-v1')")
+ lp.locator('.letter').first.press('b')
+ lp.locator('.letter').first.press('Enter')
+ expect(lp.locator('.game-meta')).to_contain_text('1 move')
+ assert lp.evaluate("localStorage.getItem('worddrift-preview-v1')")==checkpoint
+ journal=lp.evaluate("JSON.parse(localStorage.getItem('worddrift-preview-v1-journal-v2'))")
+ assert journal['header']['session']['moves']==1
+ assert 'records' not in journal['header']
+ lp.wait_for_function("""async () => {
+  const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('worddrift-preview-v1',1);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+  return new Promise(resolve=>{const tx=db.transaction('state','readonly'),s=tx.objectStore('state'),a=s.get('profile'),b=s.get('profile-meta-v2'),c=s.get('profile-history-v2');tx.oncomplete=()=>{db.close();resolve(!a.result&&b.result?.header.session?.moves===1&&c.result?.records[0]?.id==='legacy-attempt'&&b.result.historyId===c.result.id);};});
+ }""",timeout=10000)
+ lp.reload(wait_until='domcontentloaded')
+ expect(lp.get_by_role('heading',name='Daily puzzles')).to_be_visible(timeout=45000)
+ lp.get_by_role('button',name='Continue playing').click()
+ expect(lp.locator('.game-meta')).to_contain_text('1 move')
+ legacy.close()
+ print('PASS: lazy definitions, retry, full offline packs, legacy IndexedDB migration, incremental journal and resume.')
  browser.close()
 server.shutdown()

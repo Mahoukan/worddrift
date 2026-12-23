@@ -18,7 +18,7 @@ npm test
 npm run preview
 ```
 
-The production build generates the dictionary and puzzle graph from pinned spelling and lexical sources, compiles Svelte with Vite, and builds a versioned service worker. No backend is required. Dictionary graph and definitions are downloaded once and cached for offline play.
+The production build generates the dictionary and puzzle graph from pinned spelling and lexical sources, compiles Svelte with Vite, and builds a versioned service worker. No backend is required. The content-addressed graph loads first; definition packs load by word length when needed. The service worker caches the full dictionary in the background for offline play and reuses unchanged packs across releases.
 
 ## Preview features
 
@@ -43,7 +43,7 @@ Edges represent exactly one letter changed; wildcard buckets create adjacency li
 - Further dictionary curation, full category classification, additional lexical sources, and further review of existing category classifications and undefined rare words.
 - Player-test difficulty calibration and continue correcting ambiguous or missing definitions.
 - Google Drive backup via Google Identity Services (requires an OAuth client configuration).
-- Device/browser QA, performance and storage optimisation, and final accessibility checks.
+- Device/browser QA, real-device performance checks, and final accessibility checks.
 
 This is an early playable release, not a complete production implementation of the development brief.
 
@@ -62,3 +62,12 @@ The default look is unchanged. Settings offer System, Light, Black (neutral OLED
 Keyboard users can Tab to the selected letter, use Left/Right or Home/End to select a position, type a replacement, press Enter to submit, Backspace/Delete to restore, or Escape to reset the draft. Tab moves to the other game controls, and Enter/Space activate focused buttons normally outside the editor. Confirmation dialogs use native modal focus containment and Escape cancellation. Page navigation moves focus to the new heading or game editor; live messages announce accepted moves and validation feedback. Text and non-colour cues remain visible without sound or vibration. This is an accessibility improvement, not a claim of complete WCAG conformance or testing with every assistive technology.
 
 Official daily attempts warn explicitly before giving up or starting another puzzle: the official result remains Attempted and cannot earn a streak; later retries are practice. Cancelling the warning preserves the active attempt.
+
+
+### Performance, offline caching and local recovery
+
+The production build publishes a content-addressed graph and separate, source-attributed definition packs for lengths 3–8. The monolithic dictionary JSON files are build-time QA fixtures only. The menu does not wait for definition downloads; gameplay remains available if a definition pack temporarily fails to load, and the player can retry it. At most two parsed definition packs are cached in memory (plus a current in-flight request); word lookups are built on demand and reused. Target-limited BFS stops once the destination distance is known, preserving all shorter-distance predecessors and existing route preferences. Full BFS remains available for build-time validation.
+
+The service worker prepares the complete offline dictionary without blocking the menu. Immutable packs are reused across app updates, and the previous dictionary generation is temporarily retained for still-open older tabs. Offline availability is confirmed against the actual cache contents. Cache eviction can require reconnecting. First-time full offline downloads are still approximately the same size as before; the improvement is in critical startup data and avoiding repeat downloads on unchanged releases.
+
+Progress uses the same logical backup schema as previous releases. A revisioned IndexedDB header and history slot commit atomically; the large history is written only when records change. A localStorage checkpoint plus a small synchronous journal provides fallback recovery, including on tab closure. Loading compares revisions from both stores, choosing the freshest valid snapshot; old unversioned saves retain the prior IndexedDB-first precedence. Rapid changes coalesce into one in-flight and one latest pending database write. Storage failures in both backends are reported. Existing record retention (all metadata, recent 2,000 detailed routes) and the independent word-report queue are unchanged. Simultaneous tabs are still last-writer-wins, not a multi-device merge system; exported backups remain compatible.

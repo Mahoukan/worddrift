@@ -1,8 +1,9 @@
 <script>
 import { onMount, tick } from 'svelte';
-import { LEVELS, distance, friendlyRoute, hintRoute, makeLookup, validateMove, rating, score, pickPuzzle, dailyPuzzle, localDate, timeText, getDailyStreak, pointsForScore, pointsForRecord, emptySeries, addToSeries, restoreSeries, trialPoints, matchTotals, matchWinner, migratePuzzle, CATEGORY, DEFAULT_RULES, normalizeRules, wordAllowed, rulesLabel } from './engine.js';
+import { LEVELS, distance, friendlyRoute, hintRoute, makeLookup, validateMove, rating, score, pickPuzzle, dailyPuzzle, localDate, timeText, getDailyStreak, pointsForScore, pointsForRecord, emptySeries, addToSeries, restoreSeries, trialPoints, matchTotals, matchWinner, migratePuzzle, CATEGORY, DEFAULT_RULES, normalizeRules, wordAllowed, rulesLabel, permittedWordCount } from './engine.js';
 import { loadState,saveState,loadWordReports,saveWordReports } from './storage.js';
-import { mergeDefinitions } from './definitions.js';
+import { createDefinitionLoader } from './definitions.js';
+import { GRAPH_PATH } from './generated-dictionary.js';
 import Stats from './Stats.svelte';
 import ThemeEditor from './ThemeEditor.svelte';
 import { THEME_OPTIONS,CUSTOM_DEFAULT,normalizeThemeSettings,resolveTheme } from './themes.js';
@@ -10,7 +11,7 @@ import { retainRecords } from './stats.js';
 import { ACCESSIBILITY_DEFAULTS,normalizeAccessibility,gameKeyAction,createFeedback } from './accessibility.js';
 import { REPORT_REASONS, REPORT_NOTE_LIMIT, validReportWord, reasonForRejection, hintedWord, createWordReport, normalizeWordReports, addWordReport, reportFormUrl } from './reports.js';
 
-let data=null, defs=null, lookup={}, screen='menu', loading=true, error='', saveError='', dictionaryNotice='', offlineReady=false;
+let data=null, defs=null, definitionLoader=null, definitionLength=null, definitionLoading=false, definitionError=false, definitionRequest=0, screen='menu', loading=true, error='', saveError='', dictionaryNotice='', offlineReady=false;
 const defaultSettings=()=>({theme:'system',customPalette:{...CUSTOM_DEFAULT},keyboard:true,history:false,dictionaryRules:DEFAULT_RULES,...ACCESSIBILITY_DEFAULTS});
 const gameFeedback=createFeedback();
 const schemeQuery=matchMedia('(prefers-color-scheme: dark)');
@@ -26,11 +27,15 @@ $: suggestedReportWord=hintedWord(feedback);
 const keyRows=['QWERTYUIOP','ASDFGHJKL','ZXCVBNM'];
 const modes=[{id:'endless',title:'Endless',desc:'Untimed puzzles'},{id:'trial',title:'Time trial',desc:'Solve against the clock'},{id:'pass',title:'Pass & play',desc:'Two players, one device'}];
 $: graph=session&&data?data.graphs[session.puzzle.length]:null;
+$: graphLookup=graph?makeLookup(graph):null;
 $: reviewPath=review&&data?optimal(review.puzzle):[];
-$: definition=graph&&defs&&current?defs[session.puzzle.length]?.[lookup[session.puzzle.length]?.get(current)]?.find(d=>!d.slang||normalizeRules(session.puzzle.rules)&CATEGORY.SLANG):null;
+$: requestedLength=screen==='game'&&session?session.puzzle.length:null;
+$: if(requestedLength!==definitionLength)loadActiveDefinitions(requestedLength);
+$: definition=graph&&defs&&current?defs[graphLookup?.get(current)]?.find(d=>!d.slang||normalizeRules(session.puzzle.rules)&CATEGORY.SLANG):null;
 $: elapsed=session?Math.max(0,Math.floor(((session.ended||now)-session.started)/1000)):0;
 $: remaining=trial?Math.max(0,Math.ceil((trial.deadline-now)/1000)):0;
-$: customWordCount=data?Object.values(data.graphs).reduce((sum,g)=>sum+g.words.filter((w,i)=>wordAllowed(g,i,settings.dictionaryRules)).length,0):0;
+$: dictionaryRules=normalizeRules(settings.dictionaryRules);
+$: customWordCount=data?permittedWordCount(data,dictionaryRules):0;
 $: dailyCompleted=records.filter(r=>r.mode==='daily'&&r.date===today&&r.official&&r.solved).length;
 $: applyAppearance(settings,systemDark);
 function applyAppearance(s,dark){
@@ -62,26 +67,47 @@ function loadProgress(s){
   if(updatedMatch)match={...match,puzzle:updatedMatch};
  }
 }
-function persist(){saveState(snapshot()).catch(()=>saveError='Progress could not be saved on this device.');}
+function persist(){if(loading||error||!data)return;saveState(snapshot()).then(()=>saveError='').catch(()=>saveError='Progress could not be saved on this device.');}
 function hydrateGame(){if(!session)return;current=session.history.at(-1);draft=current;cursor=0;historyOpen=settings.history;feedback='';}
+async function loadActiveDefinitions(length){
+ const request=++definitionRequest;
+ definitionLength=length;defs=null;definitionError=false;definitionLoading=!!length;
+ if(!length||!definitionLoader)return;
+ try{const loaded=await definitionLoader.load(length);if(request===definitionRequest)defs=loaded;}
+ catch{if(request===definitionRequest)definitionError=true;}
+ finally{if(request===definitionRequest)definitionLoading=false;}
+}
+// The service worker only answers yes after this content-addressed dictionary
+// and its app shell are installed. An older worker cannot claim readiness.
+function checkOfflineReady(){
+ const controller=navigator.serviceWorker?.controller;
+ if(!controller)return;
+ const channel=new MessageChannel();
+ const timeout=setTimeout(()=>channel.port1.close(),60000);
+ channel.port1.onmessage=e=>{clearTimeout(timeout);channel.port1.close();if(navigator.serviceWorker.controller===controller)offlineReady=e.data?.ready===true;};
+ controller.postMessage({type:'WORDDRIFT_OFFLINE_STATUS',graph:GRAPH_PATH,repair:navigator.onLine},[channel.port2]);
+}
 onMount(()=>{
  let alive=true;
  (async()=>{try{
   const base=new URL(import.meta.env.BASE_URL,document.baseURI);
-  const [g,d,wiki,s,storedReports]=await Promise.all([fetch(new URL('data/graph.json',base)).then(r=>{if(!r.ok)throw Error('Dictionary unavailable');return r.json();}),fetch(new URL('data/definitions.json',base)).then(r=>{if(!r.ok)throw Error('Definitions unavailable');return r.json();}),fetch(new URL('data/wiktionary-definitions.json',base)).then(r=>{if(!r.ok)throw Error('Supplemental definitions unavailable');return r.json();}),loadState(),loadWordReports()]);
-  if(!alive)return;if(g.version!==d.version)throw Error('Dictionary files are updating. Please try again.');data=g;defs=mergeDefinitions(d,wiki);for(const [len,g] of Object.entries(data.graphs))lookup[len]=makeLookup(g);
+  const [g,s,storedReports]=await Promise.all([fetch(new URL(GRAPH_PATH,base)).then(r=>{if(!r.ok)throw Error('Dictionary unavailable');return r.json();}),loadState(),loadWordReports()]);
+  if(!alive)return;
+  if(!g.definitionPacks)throw Error('Dictionary files are updating. Please try again.');
+  data=g;definitionLoader=createDefinitionLoader(g,base);
   if(s)loadProgress(s);wordReports=normalizeWordReports(storedReports);
   hydrateGame();loading=false;if(dictionaryNotice)persist();
   if(trial&&trial.deadline<=Date.now())finishTrial();
-  if('serviceWorker' in navigator)navigator.serviceWorker.ready.then(()=>{offlineReady=true;});
+  if('serviceWorker' in navigator)navigator.serviceWorker.ready.then(checkOfflineReady);
  }catch(e){error=e.message;loading=false;}})();
  let t=setInterval(()=>{now=Date.now();today=localDate();if(trial&&trial.deadline<=now)finishTrial();},250);
+ navigator.serviceWorker?.addEventListener('controllerchange',checkOfflineReady);
  const install=e=>{e.preventDefault();installPrompt=e;};
  window.addEventListener('beforeinstallprompt',install);
  const schemeChanged=e=>systemDark=e.matches;schemeQuery.addEventListener('change',schemeChanged);
- const network=()=>online=navigator.onLine;window.addEventListener('online',network);window.addEventListener('offline',network);
+ const network=()=>{online=navigator.onLine;if(online)checkOfflineReady();};window.addEventListener('online',network);window.addEventListener('offline',network);
  const vis=()=>{if(document.visibilityState==='hidden')persist();};document.addEventListener('visibilitychange',vis);
- return()=>{alive=false;gameFeedback.close();schemeQuery.removeEventListener('change',schemeChanged);clearInterval(t);window.removeEventListener('beforeinstallprompt',install);window.removeEventListener('online',network);window.removeEventListener('offline',network);document.removeEventListener('visibilitychange',vis);};
+ return()=>{alive=false;gameFeedback.close();navigator.serviceWorker?.removeEventListener('controllerchange',checkOfflineReady);schemeQuery.removeEventListener('change',schemeChanged);clearInterval(t);window.removeEventListener('beforeinstallprompt',install);window.removeEventListener('online',network);window.removeEventListener('offline',network);document.removeEventListener('visibilitychange',vis);};
 });
 async function focusScreen(next){
  await tick();
@@ -162,17 +188,17 @@ async function focusAfterMove(){await tick();if(screen==='game'&&!pending&&!repo
 function submit(){
  if(!session||!graph)return;
  if(trial&&Date.now()>=trial.deadline){finishTrial();return;}
- const msg=validateMove(graph,lookup[session.puzzle.length],current,draft,session.history,session.duel,session.puzzle.rules);
+ const msg=validateMove(graph,graphLookup,current,draft,session.history,session.duel,session.puzzle.rules);
  if(msg){feedback=msg;gameFeedback.play('invalid',settings);focusAfterMove();return;}
  current=draft;session={...session,history:[...session.history,current],moves:session.moves+1};cursor=0;feedback='';
  if(current===session.puzzle.target){gameFeedback.play('complete',settings);completePuzzle();return;}
  gameFeedback.play('accept',settings);announcement='Accepted '+current.toLowerCase()+'. '+session.moves+(session.moves===1?' move.':' moves.')+(session.duel?' '+match.players[1-session.turn]+'’s turn.':'');
- if(session.duel){let next=1-session.turn;session={...session,turn:next};match={...match,turn:next};if(!graph.edges[lookup[session.puzzle.length].get(current)].some(i=>wordAllowed(graph,i,session.puzzle.rules)&&!session.history.includes(graph.words[i]))){finishRound(1-next,'No legal move remaining');return;}}
+ if(session.duel){let next=1-session.turn;session={...session,turn:next};match={...match,turn:next};if(!graph.edges[graphLookup.get(current)].some(i=>wordAllowed(graph,i,session.puzzle.rules)&&!session.history.includes(graph.words[i]))){finishRound(1-next,'No legal move remaining');return;}}
  persist();focusAfterMove();
 }
 function undo(){if(!session||session.duel||session.history.length<=1)return;session={...session,history:session.history.slice(0,-1),undos:Number.isFinite(session.undos)?session.undos+1:undefined};current=session.history.at(-1);draft=current;cursor=0;feedback='Move undone. Its cost still counts.';gameFeedback.play('undo',settings);persist();focusAfterMove();}
-function hint(){if(!graph||session.mode==='trial'||session.duel||(session.mode==='pass'&&match?.style==='speed'))return;const ids=hintRoute(graph,lookup[session.puzzle.length].get(current),lookup[session.puzzle.length].get(session.puzzle.target),{rules:session.puzzle.rules,level:session.puzzle.difficulty,remainingMoves:session.puzzle.reference+2-session.moves-session.hints-1});if(!ids||ids.length<2){feedback='No route available.';return;}session={...session,hints:session.hints+1};feedback='Try '+graph.words[ids[1]].toLowerCase()+'.';gameFeedback.play('hint',settings);persist();}
-function optimal(p){const g=data.graphs[p.length],l=lookup[p.length];if(!g||!l?.has(p.start)||!l.has(p.target))return [];return (friendlyRoute(g,l.get(p.start),l.get(p.target),i=>wordAllowed(g,i,p.rules))||[]).map(i=>g.words[i]);}
+function hint(){if(!graph||session.mode==='trial'||session.duel||(session.mode==='pass'&&match?.style==='speed'))return;const ids=hintRoute(graph,graphLookup.get(current),graphLookup.get(session.puzzle.target),{rules:session.puzzle.rules,level:session.puzzle.difficulty,remainingMoves:session.puzzle.reference+2-session.moves-session.hints-1});if(!ids||ids.length<2){feedback='No route available.';return;}session={...session,hints:session.hints+1};feedback='Try '+graph.words[ids[1]].toLowerCase()+'.';gameFeedback.play('hint',settings);persist();}
+function optimal(p){const g=data.graphs[p.length],l=g?makeLookup(g):null;if(!g||!l?.has(p.start)||!l.has(p.target))return [];return (friendlyRoute(g,l.get(p.start),l.get(p.target),i=>wordAllowed(g,i,p.rules))||[]).map(i=>g.words[i]);}
 function record(solved,reason=''){
  const p=session.puzzle;const r={id:newLocalId(),sessionId:session.sessionId,runId:session.runId,trialId:trial?.trialId,matchId:match?.matchId,undos:session.undos,mode:session.mode,puzzle:p,history:[...session.history],moves:session.moves,hints:session.hints,seconds:Math.floor((Date.now()-session.started)/1000),score:score(session.moves,session.hints,p),solved,date:session.date||today,official:!!session.official,countsForStreak:!!session.official&&session.date===localDate(),reason,style:session.style,lengthChoice:session.lengthChoice,round:session.round??match?.round,player:session.player};
  r.points=pointsForRecord(r);
@@ -342,7 +368,7 @@ async function install(){if(installPrompt){await installPrompt.prompt();installP
  <div class="word-section"><span class="word-label">Target</span><div class="target-word" style="--n:{session.puzzle.length}">{session.puzzle.target.toLowerCase()}</div></div>
  <div class="drift-line" aria-hidden="true">↓</div>
  <div class="word-section"><span class="word-label">Current word</span><div class="word-editor" bind:this={editor} style="--n:{session.puzzle.length}" role="group" aria-label="Edit one letter" aria-describedby="editor-help">{#each draft.split('') as char,i}<button aria-label={'Letter '+(i+1)+': '+char+(char!==current[i]?', changed':'')} tabindex={cursor===i?0:-1} aria-pressed={cursor===i} class="letter" class:selected={cursor===i} class:changed={char!==current[i]} onclick={()=>selectTile(i)}>{char.toLowerCase()}</button>{/each}</div></div>
- <div class="definition">{#if draft!==current}<span class="accepted-label">{current.toLowerCase()} · </span>{/if}{#if definition}<span class="part">{definition.pos}</span><p>{definition.text}</p>{#if definition.source==='wiktionary'}<a class="definition-source" href={'https://en.wiktionary.org/wiki/'+encodeURIComponent(current.toLowerCase())+'#English'} target="_blank" rel="noopener noreferrer">Wiktionary</a>{/if}{:else}<p>No offline definition available.</p>{/if}<button class="report-link" onclick={()=>openWordReport(current,REPORT_REASONS[2],session.puzzle.rules)}>Report word</button></div>
+ <div class="definition">{#if draft!==current}<span class="accepted-label">{current.toLowerCase()} · </span>{/if}{#if definition}<span class="part">{definition.pos}</span><p>{definition.text}</p>{#if definition.source==='wiktionary'}<a class="definition-source" href={'https://en.wiktionary.org/wiki/'+encodeURIComponent(current.toLowerCase())+'#English'} target="_blank" rel="noopener noreferrer">Wiktionary</a>{/if}{:else if definitionLoading}<p class="muted" role="status">Loading definition…</p>{:else if definitionError}<p class="muted">Definition unavailable.</p><button class="report-link" onclick={()=>loadActiveDefinitions(session.puzzle.length)}>Retry definition</button>{:else}<p>No offline definition available.</p>{/if}<button class="report-link" onclick={()=>openWordReport(current,REPORT_REASONS[2],session.puzzle.rules)}>Report word</button></div>
  <div class="game-meta"><span>{session.moves} {session.moves===1?'move':'moves'}{session.hints?' + '+session.hints+(session.hints===1?' hint':' hints'):''}</span><span>Goal <strong>{session.puzzle.reference+2}</strong></span>{#if trial}<span>{trial.solved} solved{trial.totalPoints===null?'':' · '+trial.totalPoints+' pts'}</span>{:else if session.mode==='endless'&&session.series?.played}<span>{session.series.points} pts</span>{/if}</div>
  <div class="game-actions"><button class="secondary" disabled={session.history.length<=1||session.duel} onclick={undo}>Undo</button><button class="primary submit" onclick={submit}>Submit word</button><button class="secondary" disabled={session.mode==='trial'||session.duel||(session.mode==='pass'&&match?.style==='speed')} onclick={hint}>Hint</button></div>
  <div id="editor-help" class="sr-only">Use arrow keys to select a letter, type its replacement, and press Enter to submit. Backspace restores a letter. Escape resets the draft. Tab moves to other controls.</div>
@@ -373,7 +399,7 @@ async function install(){if(installPrompt){await installPrompt.prompt();installP
 {:else if screen==='settings'}
  <button class="back" onclick={menu}>← Home</button><h1 class="page-title">Settings</h1><section class="panel config"><h2>Appearance</h2><label class="field">Theme <select aria-label="Theme" value={settings.theme} onchange={e=>changeSetting('theme',e.target.value)}>{#each THEME_OPTIONS as [id,label]}<option value={id}>{label}</option>{/each}</select></label>{#if settings.theme==='custom'}<ThemeEditor saved={settings.customPalette} highContrast={settings.contrast} onSave={palette=>changeSetting('customPalette',palette)}/>{/if}<label class="field">Text size <select aria-label="Text size" value={settings.textSize} onchange={e=>changeSetting('textSize',e.target.value)}><option value="standard">Standard</option><option value="large">Large</option><option value="extra-large">Extra large</option></select></label><label class="toggle">High contrast <input type="checkbox" checked={settings.contrast} onchange={e=>changeSetting('contrast',e.target.checked)}/></label><label class="toggle">Reduce motion <input type="checkbox" checked={settings.reducedMotion} onchange={e=>changeSetting('reducedMotion',e.target.checked)}/></label><label class="toggle">On-screen keyboard <input type="checkbox" checked={settings.keyboard} onchange={e=>changeSetting('keyboard',e.target.checked)}/></label><label class="toggle">Expand history in game <input type="checkbox" checked={settings.history} onchange={e=>changeSetting('history',e.target.checked)}/></label></section>
  <section class="panel config"><h2>Feedback</h2><label class="toggle">Sound effects <input type="checkbox" checked={settings.sound} disabled={!gameFeedback.supportsSound} onchange={e=>changeSetting('sound',e.target.checked)}/></label><label class="toggle">Vibration <input type="checkbox" checked={settings.haptics} disabled={!gameFeedback.supportsHaptics} onchange={e=>changeSetting('haptics',e.target.checked)}/></label>{#if !gameFeedback.supportsHaptics}<p class="muted">Vibration is not supported in this browser.</p>{/if}{#if !gameFeedback.supportsSound}<p class="muted">Sound effects are not supported in this browser.</p>{/if}</section>
- <section class="panel config"><h2>Progress & backup</h2><p class="muted">Progress is saved on this device. Google Drive sync is planned; manual backup is available now.</p><button class="secondary" onclick={downloadBackup}>Export backup</button><label class="secondary file-button">Import backup<input type="file" accept=".json,application/json" onchange={restoreBackup}/></label><button class="secondary" onclick={install}>{installPrompt?'Install Worddrift':'Add to home screen'}</button><button class="textbutton danger" onclick={()=>ask('Delete all local progress and settings?',()=>{settings=defaultSettings();records=[];session=null;trial=null;match=null;endlessResult=null;recent=[];dictionaryNotice='';persist();feedback='Local progress reset.';})}>Reset progress</button></section>
+ <section class="panel config"><h2>Progress & backup</h2><p class="muted">Progress is saved on this device. Google Drive sync is planned; manual backup is available now.</p><p class="muted">{offlineReady?'Full dictionary available offline.':'Offline dictionary is not ready yet. Keep Worddrift open with a connection until it is cached.'}</p><button class="secondary" onclick={downloadBackup}>Export backup</button><label class="secondary file-button">Import backup<input type="file" accept=".json,application/json" onchange={restoreBackup}/></label><button class="secondary" onclick={install}>{installPrompt?'Install Worddrift':'Add to home screen'}</button><button class="textbutton danger" onclick={()=>ask('Delete all local progress and settings?',()=>{settings=defaultSettings();records=[];session=null;trial=null;match=null;endlessResult=null;recent=[];dictionaryNotice='';persist();feedback='Local progress reset.';})}>Reset progress</button></section>
  <section class="panel config"><h2>Dictionary</h2><p class="muted">{customWordCount.toLocaleString()} permitted words in custom games. Regional spellings, rare and scientific words remain included.</p>
  <label class="toggle">Slang & colloquial words <input type="checkbox" checked={!!(settings.dictionaryRules&CATEGORY.SLANG)} onchange={e=>changeDictionaryRule(CATEGORY.SLANG,e.target.checked)}/></label>
  <label class="toggle">Geographical names <input type="checkbox" checked={!!(settings.dictionaryRules&CATEGORY.GEO)} onchange={e=>changeDictionaryRule(CATEGORY.GEO,e.target.checked)}/></label>
