@@ -42,7 +42,7 @@ Edges represent exactly one letter changed; wildcard buckets create adjacency li
 
 - Further dictionary curation, full category classification, additional lexical sources, and further review of existing category classifications and undefined rare words.
 - Player-test difficulty calibration and continue correcting ambiguous or missing definitions.
-- Google Drive backup via Google Identity Services (requires an OAuth client configuration).
+- Optional Google Drive backup, using Google Identity Services and private app-data files; no dedicated server.
 - Device/browser QA, real-device performance checks, and final accessibility checks.
 
 This is an early playable release, not a complete production implementation of the development brief.
@@ -63,6 +63,16 @@ Keyboard users can Tab to the selected letter, use Left/Right or Home/End to sel
 
 Official daily attempts warn explicitly before giving up or starting another puzzle: the official result remains Attempted and cannot earn a streak; later retries are practice. Cancelling the warning preserves the active attempt.
 
+
+### Google Drive backup
+
+Settings → Progress & backup → Google Drive. This uses the browser-only Google Identity Services token model and the non-sensitive `drive.appdata` scope, with `about.get` confirming the chosen Drive account. The OAuth client ID is public; Google Drive API must be enabled and the Pages origin (`https://mahoukan.github.io`) authorised in Google Cloud. Test accounts must be permitted by the OAuth consent configuration. No client secret, API key, token persistence, refresh-token service, or full-Drive access is required.
+
+Cloud backup is opt-in. The Google library loads only when a user elects to connect, or visits settings after opting in. A first click can load the library; the next click starts authorization so the popup is directly user initiated. The access token stays in memory and its returned expiry is honoured. Reconnect is explicit; no unsolicited OAuth popup or blocking tab-close prompt. Completed results, settings and current sessions use the existing version-1 JSON backup format; dictionary assets and word-report drafts are not uploaded. Changed state is batched (30 seconds), with a best-effort attempt when the page becomes hidden or connectivity returns. Large snapshots are limited to 25 MB for browser uploads; manual export remains available.
+
+Each browser/backup branch has a private app-data file. Before upload, list current files and compare the stored account and file revision. A different account, changed/missing previous file, or newer backup elsewhere requires an explicit review. Keep local creates a separate file, and restore or merge also starts a new branch, preserving the existing cloud files. Existing backup files are retained, not automatically deleted. Merging deduplicates completed attempts by stable ID, retains richer compatible routes where available, keeps this device's settings and unfinished session, and keeps the local official daily result when two distinct official attempts conflict (the incoming attempt remains practice, not streak-eligible). Replacing local progress requires confirmation, and imported/reset local progress pauses cloud writes until reviewed. An interrupted or rejected cloud request never deletes local state. The last successful time is updated only after Drive confirms. Disconnect drops in-memory authorization and stops backup on this device, leaving files in Drive; permissions can be revoked in Google Account settings.
+
+This is backup with explicit cross-device reconciliation, not continuous multi-device sync. Multiple simultaneous tabs still use last-writer-wins local state; Drive list/revision checks are not atomic across concurrent writers sharing the same branch. Test OAuth with an allowed real Google account before public release; CI uses mocked Google endpoints rather than real credentials.
 
 ### Performance, offline caching and local recovery
 

@@ -278,5 +278,90 @@ with sync_playwright() as p:
  expect(lp.locator('.game-meta')).to_contain_text('1 move')
  legacy.close()
  print('PASS: lazy definitions, retry, full offline packs, legacy IndexedDB migration, incremental journal and resume.')
+ # Mock only Google's external OAuth/Drive boundary. Exercise the real
+ # Settings, local database, cloud manager, confirmation and merge flow.
+ drive=browser.new_context(viewport={'width':390,'height':844},service_workers='block')
+ drive.add_init_script("""window.google={accounts:{oauth2:{initTokenClient:cfg=>({requestAccessToken:opts=>{window.oauthConfig={client:cfg.client_id,scope:cfg.scope,options:opts};setTimeout(()=>cfg.callback({access_token:'test-bearer',expires_in:3600,scope:cfg.scope}),0);}})}}};""")
+ dp=drive.new_page();dp_errors=[];dp.on('pageerror',lambda e:dp_errors.append(str(e)))
+ remote={**old,'version':1,'records':[dict(old['records'][0],id='remote-result')]}
+ remote_meta={'id':'remote','name':'worddrift-backup-v1.json','version':'1','modifiedTime':'2026-12-22T00:00:00Z','appProperties':{'kind':'worddrift-v1','slot':'other','records':'1'}}
+ drive_files={'remote':remote_meta};drive_uploads=[];drive_user=['account-a']
+ def google_drive(source,req):
+  from urllib.parse import urlparse,parse_qs
+  parsed=urlparse(req['url']);q=parse_qs(parsed.query)
+  assert req['headers'].get('authorization')=='Bearer test-bearer',req['headers']
+  if parsed.path.endswith('/about'):return {'user':{'permissionId':drive_user[0],'emailAddress':drive_user[0]+'@example.test'}}
+  if parsed.path.startswith('/upload/'):
+   assert q.get('uploadType')==['multipart']
+   assert req['headers'].get('content-type','').startswith('multipart/related')
+   drive_uploads.append(req['method'])
+   # Multipart made of text/blob parts: extract metadata independently of
+   # the actual save body (the unit test verifies content and parent).
+   raw=req['body'] or ''
+   slot=re.search(r'"slot":"([^"]+)"',raw)
+   assert slot,raw[:300]
+   identifier='local-file' if req['method']=='POST' else parsed.path.rsplit('/',1)[1]
+   meta={'id':identifier,'name':'worddrift-backup-v1.json','version':str(len(drive_uploads)), 'modifiedTime':'2026-12-23T00:00:0'+str(len(drive_uploads))+'Z','appProperties':{'kind':'worddrift-v1','slot':slot.group(1),'records':'1'}}
+   drive_files[identifier]=meta;return meta
+  if q.get('alt')==['media']:return remote
+  assert q.get('spaces')==['appDataFolder'],req['url']
+  return {'files':list(drive_files.values()) if drive_user[0]=='account-a' else []}
+ drive.expose_binding('mockWorddriftDrive',google_drive)
+ drive.add_init_script("""const originalFetch=window.fetch.bind(window);window.fetch=async (url,options={})=>{
+  if(!String(url).startsWith('https://www.googleapis.com/'))return originalFetch(url,options);
+  const result=await window.mockWorddriftDrive({url:String(url),method:options.method||'GET',headers:Object.fromEntries(new Headers(options.headers)),body:options.body instanceof Blob?await options.body.text():options.body||''});
+  return new Response(JSON.stringify(result),{status:200,headers:{'Content-Type':'application/json'}});
+ };""")
+ dp.goto(URL,wait_until='domcontentloaded')
+ expect(dp.get_by_role('heading',name='Daily puzzles')).to_be_visible(timeout=45000)
+ dp.get_by_role('button',name='Settings',exact=True).click()
+ dp.get_by_role('button',name='Continue with Google').click()
+ expect(dp.get_by_text('Review needed',exact=True)).to_be_visible(timeout=10000)
+ expect(dp.get_by_text('account-a@example.test',exact=True)).to_be_visible()
+ assert not drive_uploads
+ auth=dp.evaluate('window.oauthConfig')
+ assert auth['scope']=='https://www.googleapis.com/auth/drive.appdata' and auth['client'].endswith('.apps.googleusercontent.com')
+ dp.get_by_role('button',name='Merge saved results').click()
+ dp.get_by_role('dialog',name='Are you sure?').get_by_role('button',name='Confirm').click()
+ expect(dp.get_by_text('Merged 1 saved result.',exact=True)).to_be_visible(timeout=10000)
+ dp.get_by_role('button',name='Back up now').click()
+ expect(dp.get_by_text('Backup saved to Google Drive.',exact=True)).to_be_visible(timeout=10000)
+ assert drive_uploads==['POST'],drive_uploads
+ assert 'remote' in drive_files
+ dp.get_by_label('Automatic backup').uncheck()
+ dp.get_by_label('Sound effects').check()
+ expect(dp.get_by_text('Backup pending',exact=True)).to_be_visible()
+ dp.get_by_role('button',name='Back up now').click()
+ expect(dp.get_by_text('Backup saved to Google Drive.',exact=True)).to_be_visible(timeout=10000)
+ assert drive_uploads==['POST','PATCH'],drive_uploads
+ assert 'test-bearer' not in dp.evaluate("localStorage.getItem('worddrift-drive-v1')")
+ dp.set_viewport_size({'width':320,'height':720})
+ assert dp.evaluate('document.documentElement.scrollWidth<=document.documentElement.clientWidth+1')
+ dp.reload(wait_until='domcontentloaded')
+ expect(dp.get_by_role('heading',name='Daily puzzles')).to_be_visible(timeout=45000)
+ dp.get_by_role('button',name='Settings',exact=True).click()
+ expect(dp.get_by_text('Reconnect required',exact=True)).to_be_visible()
+ dp.get_by_role('button',name='Reconnect Google Drive').click()
+ expect(dp.get_by_text('account-a@example.test',exact=True)).to_be_visible(timeout=10000)
+ expect(dp.get_by_label('Automatic backup')).not_to_be_checked()
+ assert drive_uploads==['POST','PATCH'],drive_uploads
+ dp.get_by_label('Saved Google Drive backups').select_option('remote')
+ dp.get_by_role('button',name='Restore selected backup').click()
+ dp.get_by_role('dialog',name='Are you sure?').get_by_role('button',name='Confirm').click()
+ expect(dp.get_by_text('Google Drive backup restored.',exact=True)).to_be_visible(timeout=10000)
+ dp.get_by_role('button',name='Statistics',exact=True).click()
+ expect(dp.get_by_role('button',name=re.compile('pear → boat'))).to_be_visible()
+ dp.get_by_role('button',name='Settings',exact=True).click()
+ drive_user[0]='account-b'
+ dp.get_by_role('button',name='Switch Google account').click()
+ expect(dp.get_by_text('Review needed',exact=True)).to_be_visible(timeout=10000)
+ expect(dp.get_by_text('account-b@example.test',exact=True)).to_be_visible()
+ assert drive_uploads==['POST','PATCH'],drive_uploads
+ dp.get_by_role('button',name='Disconnect Google Drive').click()
+ dp.get_by_role('dialog',name='Are you sure?').get_by_role('button',name='Confirm').click()
+ expect(dp.get_by_text('Not connected',exact=True)).to_be_visible()
+ assert not dp_errors,dp_errors
+ drive.close()
+ print('PASS: Google Drive consent scope, existing-file review, confirmed merge, local backup updates, explicit reconnect, restore, account switch and disconnect (mock Google endpoint).')
  browser.close()
 server.shutdown()

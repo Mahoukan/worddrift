@@ -472,3 +472,13 @@ nav button,.back,.textbutton,.toggle,.history-toggle,.stats-tabs button { min-he
 :root[data-theme=custom] .primary:hover:not(:disabled) { filter: none; text-decoration: underline; text-underline-offset: 3px; }
 .calendar-day[data-count="5"]:not(:disabled) { border-color: var(--button-outline); }
 @media(max-width:355px) { .theme-editor { padding: 10px; } .colour-value { gap: 5px; } .colour-value input[type=color] { width: 46px; } }
+
+/* Cloud backup follows the same understated settings layout. */
+.cloud-panel { display: grid; gap: 12px; border: 1px solid var(--line); padding: 14px; border-radius: 3px; min-width: 0; }
+.cloud-panel h3 { margin: 0; font-size: 1.05rem; font-weight: 600; }
+.cloud-panel .section-line { align-items: baseline; gap: 6px 12px; }
+.cloud-status { font-size: .78rem; color: var(--muted); text-align: right; overflow-wrap: anywhere; }
+.cloud-account { font-size: .9rem; overflow-wrap: anywhere; }
+.cloud-error { color: var(--danger); overflow-wrap: anywhere; }
+.cloud-panel select { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
+.cloud-footer-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; text-align: right; }

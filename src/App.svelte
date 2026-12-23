@@ -3,6 +3,8 @@ import { onMount, tick } from 'svelte';
 import { LEVELS, distance, friendlyRoute, hintRoute, makeLookup, validateMove, rating, score, pickPuzzle, dailyPuzzle, localDate, timeText, getDailyStreak, pointsForScore, pointsForRecord, emptySeries, addToSeries, restoreSeries, trialPoints, matchTotals, matchWinner, migratePuzzle, CATEGORY, DEFAULT_RULES, normalizeRules, wordAllowed, rulesLabel, permittedWordCount } from './engine.js';
 import { loadState,saveState,loadWordReports,saveWordReports } from './storage.js';
 import { createDefinitionLoader } from './definitions.js';
+import { createDriveAPI, authorizeGoogle, prepareGoogle, googleReady } from './drive-api.js';
+import { createCloudBackup } from './cloud-backup.js';
 import { GRAPH_PATH } from './generated-dictionary.js';
 import Stats from './Stats.svelte';
 import ThemeEditor from './ThemeEditor.svelte';
@@ -22,6 +24,46 @@ let current='',draft='',cursor=0,feedback='',historyOpen=false,result=null,revie
 let recent=[], installPrompt=null,statsTab='overview';
 let mainContent,confirmDialog,editor,announcement='';
 let wordReports=[],reportEditor=null,reportDialog,reportSaved=null,reportBusy=false,reportError='',reportOpened=false,online=navigator.onLine;
+let driveView,googlePrepared=googleReady(),googlePreparing=false,googleError='',selectedBackup='';
+const cloud=createCloudBackup({
+ api:createDriveAPI(),authorize:authorizeGoogle,storage:{getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)},
+ getSnapshot:snapshot,applySnapshot:applyCloudSnapshot,notify:view=>driveView=view,online:()=>navigator.onLine
+});
+driveView=cloud.state();
+$: if(!driveView.files.some(f=>f.id===selectedBackup))selectedBackup=driveView.files[0]?.id||'';
+$: if(screen==='settings'&&online&&driveView.enabled&&!googlePrepared&&!googlePreparing&&!googleError)prepareGoogleClick();
+function backupDate(date){const d=new Date(date);return Number.isFinite(d.getTime())?d.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}):'Unknown date';}
+function fileLabel(file){
+ const n=Number(file.appProperties?.records),suffix=file.id===driveView.lastFileId?' · This device':'';
+ return backupDate(file.modifiedTime)+(Number.isFinite(n)?' · '+n+' results':'')+suffix;
+}
+async function prepareGoogleClick(){
+ if(googlePreparing||googlePrepared)return;
+ googlePreparing=true;googleError='';
+ try{await prepareGoogle();googlePrepared=true;}
+ catch(e){googleError=e.message||'Google authorization could not load.';}
+ finally{googlePreparing=false;}
+}
+function connectDrive(switchAccount=false){
+ if(!online)return;
+ if(!googleReady()){prepareGoogleClick();return;}
+ googlePrepared=true;googleError='';
+ void cloud.connect({switchAccount});
+}
+function confirmKeepLocal(){ask('Create a separate backup of this device’s current progress? Existing Google Drive backups will be kept.',()=>cloud.keepLocal());}
+function confirmCloudUse(mode){
+ const id=selectedBackup;if(!id)return;
+ const text=mode==='merge'?'Merge completed results from this Google Drive backup? Current settings and unfinished game stay on this device. If two official daily results conflict, this device’s result stays official.':'Replace progress and settings on this device with the selected Google Drive backup? Export a manual backup first if you want to keep your current progress.';
+ ask(text,()=>cloud.useBackup(id,mode));
+}
+async function applyCloudSnapshot(value){
+ const old=snapshot();
+ try{
+  loadProgress(value);hydrateGame();if(trial&&trial.deadline<=Date.now())finishTrial(false);
+  if(!await persist())throw Error('Could not save the restored progress on this device.');
+  navigate('settings');
+ }catch(e){loadProgress(old);hydrateGame();await persist();throw e;}
+}
 $: rejectionReason=reasonForRejection(feedback);
 $: suggestedReportWord=hintedWord(feedback);
 const keyRows=['QWERTYUIOP','ASDFGHJKL','ZXCVBNM'];
@@ -67,7 +109,7 @@ function loadProgress(s){
   if(updatedMatch)match={...match,puzzle:updatedMatch};
  }
 }
-function persist(){if(loading||error||!data)return;saveState(snapshot()).then(()=>saveError='').catch(()=>saveError='Progress could not be saved on this device.');}
+function persist(){if(loading||error||!data)return Promise.resolve(false);const s=snapshot(),saving=saveState(s);cloud.noteChange(s);return saving.then(()=>{saveError='';return true;}).catch(()=>{saveError='Progress could not be saved on this device.';return false;});}
 function hydrateGame(){if(!session)return;current=session.history.at(-1);draft=current;cursor=0;historyOpen=settings.history;feedback='';}
 async function loadActiveDefinitions(length){
  const request=++definitionRequest;
@@ -96,18 +138,18 @@ onMount(()=>{
   if(!g.definitionPacks)throw Error('Dictionary files are updating. Please try again.');
   data=g;definitionLoader=createDefinitionLoader(g,base);
   if(s)loadProgress(s);wordReports=normalizeWordReports(storedReports);
-  hydrateGame();loading=false;if(dictionaryNotice)persist();
+  hydrateGame();loading=false;cloud.initial(snapshot());if(dictionaryNotice)persist();
   if(trial&&trial.deadline<=Date.now())finishTrial();
   if('serviceWorker' in navigator)navigator.serviceWorker.ready.then(checkOfflineReady);
  }catch(e){error=e.message;loading=false;}})();
- let t=setInterval(()=>{now=Date.now();today=localDate();if(trial&&trial.deadline<=now)finishTrial();},250);
+ let t=setInterval(()=>{now=Date.now();today=localDate();cloud.checkExpiry();if(trial&&trial.deadline<=now)finishTrial();},250);
  navigator.serviceWorker?.addEventListener('controllerchange',checkOfflineReady);
  const install=e=>{e.preventDefault();installPrompt=e;};
  window.addEventListener('beforeinstallprompt',install);
  const schemeChanged=e=>systemDark=e.matches;schemeQuery.addEventListener('change',schemeChanged);
- const network=()=>{online=navigator.onLine;if(online)checkOfflineReady();};window.addEventListener('online',network);window.addEventListener('offline',network);
- const vis=()=>{if(document.visibilityState==='hidden')persist();};document.addEventListener('visibilitychange',vis);
- return()=>{alive=false;gameFeedback.close();navigator.serviceWorker?.removeEventListener('controllerchange',checkOfflineReady);schemeQuery.removeEventListener('change',schemeChanged);clearInterval(t);window.removeEventListener('beforeinstallprompt',install);window.removeEventListener('online',network);window.removeEventListener('offline',network);document.removeEventListener('visibilitychange',vis);};
+ const network=()=>{online=navigator.onLine;if(online){checkOfflineReady();cloud.flush();}};window.addEventListener('online',network);window.addEventListener('offline',network);
+ const vis=()=>{if(document.visibilityState==='hidden'){persist();cloud.flush();}};document.addEventListener('visibilitychange',vis);
+ return()=>{alive=false;cloud.shutdown();gameFeedback.close();navigator.serviceWorker?.removeEventListener('controllerchange',checkOfflineReady);schemeQuery.removeEventListener('change',schemeChanged);clearInterval(t);window.removeEventListener('beforeinstallprompt',install);window.removeEventListener('online',network);window.removeEventListener('offline',network);document.removeEventListener('visibilitychange',vis);};
 });
 async function focusScreen(next){
  await tick();
@@ -321,7 +363,7 @@ function exportWordReports(){
  a.href=url;a.download='worddrift-word-reports-'+today+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function downloadBackup(){const blob=new Blob([JSON.stringify({version:1,...snapshot()},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='worddrift-backup-'+today+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-async function restoreBackup(e){try{const obj=JSON.parse(await e.target.files?.[0]?.text());if(obj.version!==1||!Array.isArray(obj.records)||!obj.settings)throw Error();ask('Replace local progress with this backup?',()=>{loadProgress(obj);hydrateGame();persist();feedback='Backup restored.';});}catch{feedback='This is not a valid Worddrift backup.';}e.target.value='';}
+async function restoreBackup(e){try{const obj=JSON.parse(await e.target.files?.[0]?.text());if(obj.version!==1||!Array.isArray(obj.records)||!obj.settings)throw Error();ask('Replace local progress with this backup?',()=>{cloud.pause();loadProgress(obj);hydrateGame();persist();feedback='Backup restored.';});}catch{feedback='This is not a valid Worddrift backup.';}e.target.value='';}
 async function install(){if(installPrompt){await installPrompt.prompt();installPrompt=null;}else feedback='Open your browser menu and choose Install app or Add to Home Screen.';}
 </script>
 
@@ -345,7 +387,7 @@ async function install(){if(installPrompt){await installPrompt.prompt();installP
   </section>
   <section class="other-modes"><h2>Other modes</h2>{#each modes as m}<button class="mode-card" onclick={()=>setup(m.id)}><span><strong>{m.title}</strong><small>{m.desc}</small></span><span class="arrow" aria-hidden="true">→</span></button>{/each}</section>
  </div>
- <footer class="home-footer"><span>{offlineReady?'Available offline':'Progress stored on this device'}</span><span>Preview</span></footer>
+ <footer class="home-footer"><span>{offlineReady?'Available offline':'Progress stored on this device'}</span>{#if driveView.enabled&&driveView.dirty&&(!driveView.connected||driveView.review||driveView.paused)}<button class="cloud-footer-link" onclick={()=>navigate('settings')}>{driveView.connected?'Cloud backup needs attention':'Reconnect backup'}</button>{:else}<span>Preview</span>{/if}</footer>
 {:else if screen==='daily'||screen==='archive'}
  <button class="back" onclick={menu}>← Home</button><h1 class="page-title">{screen==='daily'?'Daily puzzles':'Puzzle archive'}</h1>
  {#if screen==='archive'}<label class="field">Puzzle date <input type="date" bind:value={archiveDate} min="2026-01-01" max={today}/></label><p class="muted">Past puzzles are practice and do not restore streaks.</p>{:else}<p class="muted">Five new puzzles every day. One official attempt per difficulty.</p>{/if}
@@ -399,7 +441,36 @@ async function install(){if(installPrompt){await installPrompt.prompt();installP
 {:else if screen==='settings'}
  <button class="back" onclick={menu}>← Home</button><h1 class="page-title">Settings</h1><section class="panel config"><h2>Appearance</h2><label class="field">Theme <select aria-label="Theme" value={settings.theme} onchange={e=>changeSetting('theme',e.target.value)}>{#each THEME_OPTIONS as [id,label]}<option value={id}>{label}</option>{/each}</select></label>{#if settings.theme==='custom'}<ThemeEditor saved={settings.customPalette} highContrast={settings.contrast} onSave={palette=>changeSetting('customPalette',palette)}/>{/if}<label class="field">Text size <select aria-label="Text size" value={settings.textSize} onchange={e=>changeSetting('textSize',e.target.value)}><option value="standard">Standard</option><option value="large">Large</option><option value="extra-large">Extra large</option></select></label><label class="toggle">High contrast <input type="checkbox" checked={settings.contrast} onchange={e=>changeSetting('contrast',e.target.checked)}/></label><label class="toggle">Reduce motion <input type="checkbox" checked={settings.reducedMotion} onchange={e=>changeSetting('reducedMotion',e.target.checked)}/></label><label class="toggle">On-screen keyboard <input type="checkbox" checked={settings.keyboard} onchange={e=>changeSetting('keyboard',e.target.checked)}/></label><label class="toggle">Expand history in game <input type="checkbox" checked={settings.history} onchange={e=>changeSetting('history',e.target.checked)}/></label></section>
  <section class="panel config"><h2>Feedback</h2><label class="toggle">Sound effects <input type="checkbox" checked={settings.sound} disabled={!gameFeedback.supportsSound} onchange={e=>changeSetting('sound',e.target.checked)}/></label><label class="toggle">Vibration <input type="checkbox" checked={settings.haptics} disabled={!gameFeedback.supportsHaptics} onchange={e=>changeSetting('haptics',e.target.checked)}/></label>{#if !gameFeedback.supportsHaptics}<p class="muted">Vibration is not supported in this browser.</p>{/if}{#if !gameFeedback.supportsSound}<p class="muted">Sound effects are not supported in this browser.</p>{/if}</section>
- <section class="panel config"><h2>Progress & backup</h2><p class="muted">Progress is saved on this device. Google Drive sync is planned; manual backup is available now.</p><p class="muted">{offlineReady?'Full dictionary available offline.':'Offline dictionary is not ready yet. Keep Worddrift open with a connection until it is cached.'}</p><button class="secondary" onclick={downloadBackup}>Export backup</button><label class="secondary file-button">Import backup<input type="file" accept=".json,application/json" onchange={restoreBackup}/></label><button class="secondary" onclick={install}>{installPrompt?'Install Worddrift':'Add to home screen'}</button><button class="textbutton danger" onclick={()=>ask('Delete all local progress and settings?',()=>{settings=defaultSettings();records=[];session=null;trial=null;match=null;endlessResult=null;recent=[];dictionaryNotice='';persist();feedback='Local progress reset.';})}>Reset progress</button></section>
+ <section class="panel config"><h2>Progress &amp; backup</h2><p class="muted">Progress is saved on this device, even offline.</p>
+ <div class="cloud-panel">
+  <div class="section-line"><h3>Google Drive</h3><span class="cloud-status" role="status">{driveView.busy?'Working…':driveView.connected?(driveView.review||driveView.paused?'Review needed':driveView.dirty?'Backup pending':'Connected'):driveView.enabled?'Reconnect required':'Not connected'}</span></div>
+  {#if driveView.account}<p class="cloud-account">{driveView.account.email||driveView.account.name}</p>{/if}
+  <p class="muted">{driveView.lastBackup?'Last confirmed backup: '+backupDate(driveView.lastBackup):'No confirmed backup from this device.'}</p>
+  {#if !online}<p class="muted">Offline. Cloud backup will resume when connected and authorised.</p>{/if}
+  {#if googleError&&!driveView.connected}<p class="cloud-error" role="status">{googleError}</p>{/if}
+  {#if driveView.error}<p class="cloud-error" role="status">{driveView.error}</p>{:else if driveView.message}<p class="muted" role="status">{driveView.message}</p>{/if}
+  {#if !driveView.connected}
+   <button class="primary" disabled={!online||googlePreparing||driveView.busy} onclick={()=>connectDrive()}>{googlePreparing?'Loading Google…':driveView.busy?'Connecting…':driveView.enabled?'Reconnect Google Drive':googlePrepared?'Continue with Google':'Connect Google Drive'}</button>
+  {:else}
+   <label class="toggle">Automatic backup <input type="checkbox" checked={driveView.auto} onchange={e=>cloud.toggleAuto(e.target.checked)}/></label>
+   {#if driveView.review||driveView.paused}
+    <button class="secondary" disabled={driveView.busy||!online} onclick={confirmKeepLocal}>Back up this device separately</button>
+   {:else}
+    <button class="secondary" disabled={driveView.busy||!online||!driveView.ready} onclick={()=>cloud.backupNow()}>Back up now</button>
+   {/if}
+   <button class="textbutton" disabled={driveView.busy||!online} onclick={()=>cloud.refresh()}>Check for backups</button>
+   {#if driveView.files.length}
+    <label class="field">Saved Google Drive backups<select aria-label="Saved Google Drive backups" bind:value={selectedBackup} disabled={driveView.busy}>{#each driveView.files as file}<option value={file.id}>{fileLabel(file)}</option>{/each}</select></label>
+    <button class="secondary" disabled={driveView.busy||!online||!selectedBackup} onclick={()=>confirmCloudUse('merge')}>Merge saved results</button>
+    <button class="secondary" disabled={driveView.busy||!online||!selectedBackup} onclick={()=>confirmCloudUse('restore')}>Restore selected backup</button>
+    <p class="muted">Merge keeps current settings and unfinished games; restore replaces this device’s progress. Other devices’ backup files are not overwritten.</p>
+   {/if}
+   <button class="textbutton" disabled={driveView.busy||!online} onclick={()=>connectDrive(true)}>Switch Google account</button>
+  {/if}
+  {#if driveView.enabled}<button class="textbutton danger" disabled={driveView.busy} onclick={()=>ask('Disconnect Google Drive on this device? Local progress and existing cloud backups will be kept.',()=>cloud.disconnect())}>Disconnect Google Drive</button>{/if}
+  <p class="muted">Optional. Only Worddrift’s app-data storage and account identification are accessed. Access expires; reconnect to keep backing up. No password or access token is stored on this device.</p>
+ </div>
+ <p class="muted">{offlineReady?'Full dictionary available offline.':'Offline dictionary is not ready yet. Keep Worddrift open with a connection until it is cached.'}</p><button class="secondary" onclick={downloadBackup}>Export backup</button><label class="secondary file-button">Import backup<input type="file" accept=".json,application/json" disabled={driveView.busy} onchange={restoreBackup}/></label><button class="secondary" onclick={install}>{installPrompt?'Install Worddrift':'Add to home screen'}</button><button class="textbutton danger" disabled={driveView.busy} onclick={()=>ask('Delete all local progress and settings? Existing Google Drive backups will be kept.',()=>{cloud.pause();settings=defaultSettings();records=[];session=null;trial=null;match=null;endlessResult=null;recent=[];dictionaryNotice='';persist();feedback='Local progress reset.';})}>Reset progress</button></section>
  <section class="panel config"><h2>Dictionary</h2><p class="muted">{customWordCount.toLocaleString()} permitted words in custom games. Regional spellings, rare and scientific words remain included.</p>
  <label class="toggle">Slang & colloquial words <input type="checkbox" checked={!!(settings.dictionaryRules&CATEGORY.SLANG)} onchange={e=>changeDictionaryRule(CATEGORY.SLANG,e.target.checked)}/></label>
  <label class="toggle">Geographical names <input type="checkbox" checked={!!(settings.dictionaryRules&CATEGORY.GEO)} onchange={e=>changeDictionaryRule(CATEGORY.GEO,e.target.checked)}/></label>
