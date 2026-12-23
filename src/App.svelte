@@ -1,15 +1,17 @@
 <script>
 import { onMount, tick } from 'svelte';
-import { LEVELS, distance, friendlyRoute, hintRoute, makeLookup, validateMove, rating, score, pickPuzzle, dailyPuzzle, localDate, timeText, getDailyStreak, pointsForScore, pointsForRecord, emptySeries, addToSeries, restoreSeries, trialPoints, compareTrials, matchTotals, matchWinner, migratePuzzle, CATEGORY, DEFAULT_RULES, normalizeRules, wordAllowed, rulesLabel } from './engine.js';
+import { LEVELS, distance, friendlyRoute, hintRoute, makeLookup, validateMove, rating, score, pickPuzzle, dailyPuzzle, localDate, timeText, getDailyStreak, pointsForScore, pointsForRecord, emptySeries, addToSeries, restoreSeries, trialPoints, matchTotals, matchWinner, migratePuzzle, CATEGORY, DEFAULT_RULES, normalizeRules, wordAllowed, rulesLabel } from './engine.js';
 import { loadState,saveState,loadWordReports,saveWordReports } from './storage.js';
 import { mergeDefinitions } from './definitions.js';
+import Stats from './Stats.svelte';
+import { retainRecords } from './stats.js';
 import { REPORT_REASONS, REPORT_NOTE_LIMIT, validReportWord, reasonForRejection, hintedWord, createWordReport, normalizeWordReports, addWordReport, reportFormUrl } from './reports.js';
 
 let data=null, defs=null, lookup={}, screen='menu', loading=true, error='', saveError='', dictionaryNotice='', offlineReady=false;
 let today=localDate(), now=Date.now(), settings={theme:'system',keyboard:true,history:false,dictionaryRules:DEFAULT_RULES}, records=[], session=null, match=null, trial=null, endlessResult=null;
 let selected=0, chosenLength='auto', endlessStyle='fixed', duration=120, matchStyle='score', matchRounds=3, player1='Player 1',player2='Player 2';
 let current='',draft='',cursor=0,feedback='',historyOpen=false,result=null,review=null, archiveDate=today, setupMode='endless', pending=null,confirmText='';
-let recent=[], installPrompt=null;
+let recent=[], installPrompt=null,statsTab='overview';
 let wordReports=[],reportEditor=null,reportDialog,reportSaved=null,reportBusy=false,reportError='',reportOpened=false,online=navigator.onLine;
 $: rejectionReason=reasonForRejection(feedback);
 $: suggestedReportWord=hintedWord(feedback);
@@ -27,7 +29,7 @@ $: lengths=data?[...new Set(data.pools[selected]?.map(p=>p.length)||[])].sort((a
 $: if(chosenLength!=='auto'&&lengths.length&&!lengths.includes(Number(chosenLength)))chosenLength='auto';
 function snapshot(){return {settings,records,session,match,trial,recent,endlessResult};}
 function loadProgress(s){
- settings={...settings,...s.settings,dictionaryRules:normalizeRules(s.settings?.dictionaryRules)};records=s.records||[];session=s.session||null;match=s.match||null;trial=s.trial||null;recent=s.recent||[];endlessResult=s.endlessResult||null;
+ settings={...settings,...s.settings,dictionaryRules:normalizeRules(s.settings?.dictionaryRules)};records=retainRecords(s.records||[]);session=s.session||null;match=s.match||null;trial=s.trial||null;recent=s.recent||[];endlessResult=s.endlessResult||null;
  records=records.map(r=>r.mode==='trial-summary'?{...r,totalPoints:trialPoints(r,records)}:r);
  if(trial)trial={...trial,totalPoints:trialPoints(trial,records),dictionary:trial.dictionary===data.version?data.version:'mixed'};
  if(session?.mode==='endless')session={...session,series:restoreSeries(session,records)};
@@ -36,8 +38,8 @@ function loadProgress(s){
  let updated=session?migratePuzzle(data,session.puzzle,session.history):null;
  let updatedMatch=match&&!match.between?migratePuzzle(data,match.puzzle,match.results?.[0]?.history||[]):null;
  if((session&&!updated)||(match&&!match.between&&!updatedMatch)){
-  if(trial)records=[{...trial,mode:'trial-summary',id:'trial-interrupted-'+Date.now(),date:localDate(),interrupted:true},...records];
-  if(match?.results?.length)records=[...match.results,...records];
+  if(trial)records=retainRecords([{...trial,mode:'trial-summary',id:'trial-interrupted-'+Date.now(),date:localDate(),interrupted:true},...records]);
+  if(match?.results?.length)records=retainRecords([...match.results,...records]);
   session=null;trial=null;match=null;
   dictionaryNotice='An unfinished puzzle contained a word removed by the updated dictionary. Completed results are saved; start a new puzzle.';
  }else{
@@ -69,9 +71,10 @@ function navigate(next){screen=next;feedback='';window.scrollTo({top:0,behavior:
 function menu(){persist();navigate('menu');}
 function ask(text,action){confirmText=text;pending=action;}
 function resolveConfirm(yes){let action=pending;pending=null;if(yes)action?.();}
+function newLocalId(){return Date.now()+'-'+(globalThis.crypto?.randomUUID?.()||Math.random().toString(36).slice(2));}
 function begin(puzzle,mode,extra={}){
  if(!puzzle){feedback='No puzzles available with those settings.';return;}
- session={puzzle,mode,history:[puzzle.start],moves:0,hints:0,started:Date.now(),...extra};
+ session={puzzle,mode,history:[puzzle.start],moves:0,hints:0,undos:0,sessionId:newLocalId(),started:Date.now(),...extra};
  now=Date.now();recent=[puzzle.id,...recent.filter(id=>id!==puzzle.id)].slice(0,30);hydrateGame();persist();navigate('game');
 }
 function abandonCurrent(action){
@@ -98,9 +101,9 @@ function startSetup(){
  if(!p&&endlessStyle==='mixed')p=pick(selected,chosenLength,rules);
  if(!p){feedback='No puzzles available for that word length.';return;}
  abandonCurrent(()=>{
-  if(setupMode==='endless')begin(p,'endless',{style:endlessStyle,lengthChoice:chosenLength,level,round:1,series:emptySeries()});
-  else if(setupMode==='trial'){trial={deadline:Date.now()+duration*1000,duration,started:Date.now(),level:selected,lengthChoice:chosenLength,dictionary:data.version,solved:0,totalPoints:0,skips:0,lastSolvedAt:0};begin(p,'trial');}
-  else {match={style:matchStyle,players:[player1.trim()||'Player 1',player2.trim()||'Player 2'],puzzle:p,turn:0,results:[],rounds:[],round:1,roundCount:matchRounds,level:selected,lengthChoice:chosenLength,rules,winner:null};startMatchTurn();}
+  if(setupMode==='endless')begin(p,'endless',{style:endlessStyle,lengthChoice:chosenLength,level,round:1,runId:newLocalId(),series:emptySeries()});
+  else if(setupMode==='trial'){trial={trialId:newLocalId(),rules:DEFAULT_RULES,deadline:Date.now()+duration*1000,duration,started:Date.now(),level:selected,lengthChoice:chosenLength,dictionary:data.version,solved:0,totalPoints:0,skips:0,lastSolvedAt:0};begin(p,'trial');}
+  else {match={matchId:newLocalId(),style:matchStyle,players:[player1.trim()||'Player 1',player2.trim()||'Player 2'],puzzle:p,turn:0,results:[],rounds:[],round:1,roundCount:matchRounds,level:selected,lengthChoice:chosenLength,rules,winner:null};startMatchTurn();}
  });
 }
 function resume(){
@@ -127,14 +130,14 @@ function submit(){
  if(session.duel){let next=1-session.turn;session={...session,turn:next};match={...match,turn:next};if(!graph.edges[lookup[session.puzzle.length].get(current)].some(i=>wordAllowed(graph,i,session.puzzle.rules)&&!session.history.includes(graph.words[i]))){finishRound(1-next,'No legal move remaining');return;}}
  persist();
 }
-function undo(){if(!session||session.duel||session.history.length<=1)return;session={...session,history:session.history.slice(0,-1)};current=session.history.at(-1);draft=current;cursor=0;feedback='Move undone. Its cost still counts.';persist();}
+function undo(){if(!session||session.duel||session.history.length<=1)return;session={...session,history:session.history.slice(0,-1),undos:Number.isFinite(session.undos)?session.undos+1:undefined};current=session.history.at(-1);draft=current;cursor=0;feedback='Move undone. Its cost still counts.';persist();}
 function hint(){if(!graph||session.mode==='trial'||session.duel||(session.mode==='pass'&&match?.style==='speed'))return;const ids=hintRoute(graph,lookup[session.puzzle.length].get(current),lookup[session.puzzle.length].get(session.puzzle.target),{rules:session.puzzle.rules,level:session.puzzle.difficulty,remainingMoves:session.puzzle.reference+2-session.moves-session.hints-1});if(!ids||ids.length<2){feedback='No route available.';return;}session={...session,hints:session.hints+1};feedback='Try '+graph.words[ids[1]].toLowerCase()+'.';persist();}
 function optimal(p){const g=data.graphs[p.length],l=lookup[p.length];if(!g||!l?.has(p.start)||!l.has(p.target))return [];return (friendlyRoute(g,l.get(p.start),l.get(p.target),i=>wordAllowed(g,i,p.rules))||[]).map(i=>g.words[i]);}
 function record(solved,reason=''){
- const p=session.puzzle;const r={id:Date.now()+'-'+Math.random().toString(36).slice(2,8),mode:session.mode,puzzle:p,history:[...session.history],moves:session.moves,hints:session.hints,seconds:Math.floor((Date.now()-session.started)/1000),score:score(session.moves,session.hints,p),solved,date:session.date||today,official:!!session.official,countsForStreak:!!session.official&&session.date===localDate(),reason,style:session.style,lengthChoice:session.lengthChoice,round:session.round??match?.round,player:session.player};
+ const p=session.puzzle;const r={id:newLocalId(),sessionId:session.sessionId,runId:session.runId,trialId:trial?.trialId,matchId:match?.matchId,undos:session.undos,mode:session.mode,puzzle:p,history:[...session.history],moves:session.moves,hints:session.hints,seconds:Math.floor((Date.now()-session.started)/1000),score:score(session.moves,session.hints,p),solved,date:session.date||today,official:!!session.official,countsForStreak:!!session.official&&session.date===localDate(),reason,style:session.style,lengthChoice:session.lengthChoice,round:session.round??match?.round,player:session.player};
  r.points=pointsForRecord(r);
  if(session.mode==='endless')r.series=addToSeries(restoreSeries(session,records),r);
- if(session.mode!=='pass')records=[r,...records].slice(0,2000);return r;
+ if(session.mode!=='pass')records=retainRecords([r,...records]);return r;
 }
 function completePuzzle(){
  if(session.mode==='trial'){
@@ -163,12 +166,12 @@ function advanceEndless(){
  let p=pick(lvl,result.lengthChoice||'auto',result.puzzle.rules)||pick(lvl,'auto',result.puzzle.rules);
  if(!p){feedback='No puzzles available.';return;}
  const old=result;endlessResult=null;
- begin(p,'endless',{style:old.style||'fixed',lengthChoice:old.lengthChoice||'auto',level:lvl,round:(old.round||1)+1,series:old.series||emptySeries()});
+ begin(p,'endless',{style:old.style||'fixed',lengthChoice:old.lengthChoice||'auto',level:lvl,round:(old.round||1)+1,runId:old.runId||newLocalId(),series:old.series||emptySeries()});
 }
 function skipEndless(){ask('Skip this puzzle?',()=>{result=record(false,'skipped');session=null;advanceEndless();});}
 function nextTrial(message=''){if(Date.now()>=trial.deadline){finishTrial();return;}begin(pick(trial.level,trial.lengthChoice),'trial');feedback=message;}
 function skipTrial(){if(!trial)return;if(Date.now()>=trial.deadline){finishTrial();return;}record(false,'skipped');trial={...trial,deadline:trial.deadline-5000,skips:trial.skips+1};nextTrial('Skipped · 5 seconds used');}
-function finishTrial(show=true){if(!trial)return;let summary={...trial,mode:'trial-summary',date:today,id:'trial-'+Date.now()};records=[summary,...records];result=summary;trial=null;session=null;persist();if(show&&data)navigate('trialResult');}
+function finishTrial(show=true){if(!trial)return;let summary={...trial,mode:'trial-summary',date:today,id:'trial-'+(trial.trialId||newLocalId())};records=retainRecords([summary,...records]);result=summary;trial=null;session=null;persist();if(show&&data)navigate('trialResult');}
 function startMatchTurn(){
  if(match.style==='duel')begin(match.puzzle,'pass',{duel:true,turn:match.turn,round:match.round});
  else begin(match.puzzle,'pass',{player:match.turn,round:match.round});
@@ -184,7 +187,7 @@ function finishRound(winner,reason){
  const round={number:match.round,puzzle:match.puzzle,winner,reason,results:match.results,history:session?.duel?[...session.history]:undefined};
  match={...match,rounds:[...match.rounds,round],winner,reason,results:[],handover:false};
  // Only release individual results to history once both players have finished the puzzle.
- records=[...round.results.slice().reverse(),...records].slice(0,2000);
+ records=retainRecords([...round.results.slice().reverse(),...records]);
  session=null;
  if(match.round>=match.roundCount){finishMatch();return;}
  match={...match,between:true};persist();navigate('roundResult');
@@ -198,8 +201,8 @@ function nextMatchRound(){
 function finishMatch(){
  const totals=matchTotals(match.rounds);
  const winner=matchWinner(match.style,totals);
- const summary={...match,between:false,handover:false,totals,winner,reason:match.style==='duel'?'Duel':match.style==='speed'?'Speed race':'Score match',mode:'match-summary',id:'match-'+Date.now(),date:today};
- result=summary;records=[summary,...records].slice(0,2000);match=null;session=null;persist();navigate('matchResult');
+ const summary={...match,between:false,handover:false,totals,winner,reason:match.style==='duel'?'Duel':match.style==='speed'?'Speed race':'Score match',mode:'match-summary',id:'match-'+(match.matchId||newLocalId()),date:today};
+ result=summary;records=retainRecords([summary,...records]);match=null;session=null;persist();navigate('matchResult');
 }
 function matchStanding(style,t,roundCount){
  if(style==='duel')return t.wins+' '+(t.wins===1?'win':'wins');
@@ -251,7 +254,6 @@ function exportWordReports(){
 function downloadBackup(){const blob=new Blob([JSON.stringify({version:1,...snapshot()},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='worddrift-backup-'+today+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 async function restoreBackup(e){try{const obj=JSON.parse(await e.target.files?.[0]?.text());if(obj.version!==1||!Array.isArray(obj.records)||!obj.settings)throw Error();ask('Replace local progress with this backup?',()=>{loadProgress(obj);hydrateGame();persist();feedback='Backup restored.';});}catch{feedback='This is not a valid Worddrift backup.';}e.target.value='';}
 async function install(){if(installPrompt){await installPrompt.prompt();installPrompt=null;}else feedback='Open your browser menu and choose Install app or Add to Home Screen.';}
-function trialGroups(){const groups=new Map();for(const r of records.filter(r=>r.mode==='trial-summary'&&!r.interrupted&&r.totalPoints!==null)){const key=LEVELS[r.level]+' · '+r.duration/60+'m · '+(r.lengthChoice==='auto'?'Any length':r.lengthChoice+' letters')+(r.dictionary===data.version?' · Current dictionary':r.dictionary==='mixed'?' · Mixed dictionary':' · Previous dictionary');if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r);}return [...groups].map(([label,rows])=>({label,rows:rows.sort(compareTrials).slice(0,5)}));}
 </script>
 
 <svelte:window onkeydown={keydown}/>
@@ -318,12 +320,10 @@ function trialGroups(){const groups=new Map();for(const r of records.filter(r=>r
 {:else if screen==='matchResult'&&result}
  <section class="result-page"><p class="eyebrow">{result.reason} · {result.roundCount} {result.roundCount===1?'round':'rounds'}</p><h1>{result.winner===null?'Draw':result.players[result.winner]+' wins'}</h1>{#each result.totals as t,i}<div class="panel match-score"><strong>{result.players[i]}</strong><span>{matchStanding(result.style,t,result.roundCount)}</span></div>{/each}<button class="primary" onclick={()=>setup('pass')}>Play again</button><button class="textbutton" onclick={menu}>Home</button></section>
 {:else if screen==='trialResult'&&result}
- <section class="result-page"><p class="eyebrow">TIME TRIAL COMPLETE</p><h1>Time's up.</h1><div class="stat-grid"><div><strong>{result.solved}</strong><span>Solved</span></div><div><strong>{result.totalPoints===null?'—':result.totalPoints}</strong><span>Points</span></div><div><strong>{result.skips}</strong><span>Skipped</span></div></div><button class="primary" onclick={()=>setup('trial')}>Play again</button><button class="textbutton" onclick={()=>navigate('stats')}>Local leaderboard</button></section>
+ <section class="result-page"><p class="eyebrow">TIME TRIAL COMPLETE</p><h1>Time's up.</h1><div class="stat-grid"><div><strong>{result.solved}</strong><span>Solved</span></div><div><strong>{result.totalPoints===null?'—':result.totalPoints}</strong><span>Points</span></div><div><strong>{result.skips}</strong><span>Skipped</span></div></div><button class="primary" onclick={()=>setup('trial')}>Play again</button><button class="textbutton" onclick={()=>{statsTab='trial';navigate('stats');}}>Local leaderboard</button></section>
 {:else if screen==='stats'}
- <button class="back" onclick={menu}>← Home</button><h1 class="page-title">Your stats</h1><div class="stat-grid"><div><strong>{records.filter(r=>r.solved).length}</strong><span>Solved</span></div><div><strong>{getDailyStreak(records,today)}</strong><span>Daily streak</span></div><div><strong>{getDailyStreak(records,today,null,true)}</strong><span>All-level streak</span></div></div>
- <section class="panel"><h2>Daily streaks</h2>{#each LEVELS as level,i}<div class="list-row"><span>{level}</span><strong>{getDailyStreak(records,today,i)} days</strong></div>{/each}</section>
- <section class="panel"><h2>Local time trial leaderboard</h2>{#each trialGroups() as group}<p class="muted">{group.label}</p>{#each group.rows as r,i}<div class="list-row"><span>#{i+1} · {r.date}</span><strong>{r.solved} solved · {r.totalPoints} pts</strong></div>{/each}{:else}<p class="muted">Your time trial results will appear here.</p>{/each}{#if records.some(r=>r.mode==='trial-summary'&&r.totalPoints===null)}<p class="muted">Some older trials could not be converted to points. Their original results remain saved.</p>{/if}</section>
- <section class="panel"><h2>Recent puzzles</h2>{#each records.filter(r=>r.puzzle&&r.history).slice(0,20) as r}<button class="list-row full" onclick={()=>openReview(r)}><span>{r.puzzle.start.toLowerCase()} → {r.puzzle.target.toLowerCase()}<small>{LEVELS[r.puzzle.difficulty]} · {r.date}</small></span><strong>{r.solved?rating(r.score):'Unsolved'} ›</strong></button>{:else}<p class="muted">Complete a puzzle to see it here.</p>{/each}</section>
+ <button class="back" onclick={menu}>← Home</button><h1 class="page-title">Your stats</h1>
+ <Stats {records} {today} dictionaryVersion={data.version} bind:active={statsTab} onReview={openReview} onArchive={date=>{archiveDate=date;navigate('archive');}}/>
 {:else if screen==='settings'}
  <button class="back" onclick={menu}>← Home</button><h1 class="page-title">Settings</h1><section class="panel config"><h2>Appearance</h2><label class="field">Theme <select value={settings.theme} onchange={e=>changeSetting('theme',e.target.value)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><label class="toggle">On-screen keyboard <input type="checkbox" checked={settings.keyboard} onchange={e=>changeSetting('keyboard',e.target.checked)}/></label><label class="toggle">Expand history in game <input type="checkbox" checked={settings.history} onchange={e=>changeSetting('history',e.target.checked)}/></label></section>
  <section class="panel config"><h2>Progress & backup</h2><p class="muted">Progress is saved on this device. Google Drive sync is planned; manual backup is available now.</p><button class="secondary" onclick={downloadBackup}>Export backup</button><label class="secondary file-button">Import backup<input type="file" accept=".json,application/json" onchange={restoreBackup}/></label><button class="secondary" onclick={install}>{installPrompt?'Install Worddrift':'Add to home screen'}</button><button class="textbutton danger" onclick={()=>ask('Delete all local progress and settings?',()=>{settings={theme:'system',keyboard:true,history:false,dictionaryRules:DEFAULT_RULES};records=[];session=null;trial=null;match=null;endlessResult=null;recent=[];dictionaryNotice='';persist();feedback='Local progress reset.';})}>Reset progress</button></section>

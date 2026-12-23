@@ -364,3 +364,36 @@ nav button:hover,.textbutton:hover,.back:hover { color: var(--ink); text-decorat
 .report-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 .report-actions .secondary { font-size: 14px; min-height: 40px; }
 .report-actions .textbutton { font-size: 14px; }
+
+
+/* Statistics retain the document-like layout; navigation stays compact. */
+.stats-tabs { display: flex; gap: 17px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: thin; margin: 0 0 22px; }
+.stats-tabs button { border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); padding: 11px 0; font-size: 15px; white-space: nowrap; font-weight: 550; flex: 0 0 auto; }
+.stats-tabs button.active { color: var(--ink); border-bottom-color: var(--accent); }
+.stats-summary { max-width: 740px; }
+.stats-detail-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; max-width: 740px; margin: 12px 0 24px; text-align: center; }
+.stats-detail-grid strong { font-size: clamp(19px,3vw,23px); font-weight: 600; font-variant-numeric: tabular-nums; display: block; }
+.stats-detail-grid span { display: block; font-size: 13px; color: var(--muted); }
+.stats-panel { max-width: 740px; }
+.stats-note { margin-top: 12px; font-size: 13px; }
+.rating-row { display: grid; grid-template-columns: 102px 1fr 44px; align-items: center; gap: 10px; font-size: 14px; padding: 7px 0; }
+.rating-row strong { text-align: right; font-variant-numeric: tabular-nums; }
+.rating-track { height: 8px; background: var(--key); border-radius: 2px; overflow: hidden; }
+.rating-track div { height: 100%; background: var(--accent); border-radius: 2px; }
+.calendar-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0 16px; }
+.calendar-toolbar button { min-width: 44px; font-size: 24px; padding: 3px 10px; }
+.calendar-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 5px; }
+.calendar-weekday { font-size: 13px; color: var(--muted); text-align: center; padding: 4px 0; }
+.calendar-day { min-height: 48px; border: 1px solid var(--line); background: transparent; border-radius: 3px; padding: 4px 0; font-size: 15px; line-height: 1.2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; }
+.calendar-day small { font-size: 11px; color: var(--muted); }
+.calendar-day[data-count]:not([data-count="0"]) { background: var(--hover); }
+.calendar-day[data-count="5"] { background: var(--accent); color: var(--accent-text); }
+.calendar-day[data-count="5"] small { color: var(--accent-text); }
+.calendar-day.today { border: 2px solid var(--accent); }
+.calendar-day:hover:not(:disabled) { outline: 1px solid var(--accent); }
+.head-to-head { border-top: 1px solid var(--line); padding: 14px 0; text-align: center; }
+.head-to-head small { color: var(--muted); font-size: 13px; }
+.head-to-head>div { display: grid; grid-template-columns: 1fr auto 1fr; gap: 14px; align-items: center; margin: 7px 0; }
+.head-to-head span { overflow-wrap: anywhere; }
+.head-to-head strong { font-size: 24px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media(max-width:660px) { .stats-tabs { gap: 15px; } .stats-tabs button { font-size: 14px; } .calendar-day { min-height: 44px; } .calendar-grid { gap: 4px; } }

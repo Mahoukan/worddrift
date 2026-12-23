@@ -26,7 +26,7 @@ The production build generates the dictionary and puzzle graph from pinned spell
 - Endless play with fixed, mixed and progressive difficulty.
 - Time trials with local, settings-specific leaderboards.
 - Local pass & play: multi-round score match, speed race and alternating duel.
-- Word definitions, hints, undo, shortest-route review, scoring and basic statistics.
+- Word definitions, hints, undo, shortest-route review, scoring and detailed mode-specific statistics.
 - Word reporting from accepted/rejected words and hints, with offline saved reports and optional anonymous submission through a pre-filled public Google Form.
 - Editorial, typography-led responsive layout with selectable lowercase letters, light/dark/system themes, IndexedDB progress with local storage fallback, manual JSON backup and offline cache.
 
@@ -50,3 +50,7 @@ This is an early playable release, not a complete production implementation of t
 ### Dictionary feedback
 
 Report an accepted word beneath its definition, a rejected word or suggested hint in the game, or any word from Settings. Reports store only the word, reason, current dictionary version, active dictionary rules and optional note; the local queue also tracks an ID and creation time. The queue is independent of game progress and supports JSON export. Opening the Google Form passes the five report fields in its prefilled responder URL. The player explicitly submits there and may mark the local report as submitted afterward; Worddrift cannot verify external form submission. No requests are sent automatically, and no dictionary changes are made from unreviewed reports.
+
+### Local statistics
+
+Statistics are derived from unique saved individual attempts, official daily results, complete Endless series totals, Time Trial summaries (grouped by exact settings and dictionary version), and completed local match summaries. Match player names serve as local identities; Duel outcomes are shown separately. Old records remain eligible for aggregate stats and daily streaks: the newest 2,000 records retain detailed route histories, while earlier records keep their score/date/puzzle/summary metadata. Earlier releases may have already discarded some records; no missing history is fabricated. New sessions, series, trials and matches carry stable local IDs to prepare for eventual backup merges.
