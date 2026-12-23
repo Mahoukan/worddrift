@@ -67,7 +67,7 @@ test('dictionary migration keeps valid puzzles and rejects paths through removed
  assert.equal(migratePuzzle(d,{start:'WANKER',target:'BANKER',length:6,reference:1},['WANKER']),null);
 });
 
-import {friendlyRoute,RANGES,MIN_OPTIMAL,REFERENCE_BANDS,ENDPOINT_BANDS} from '../src/engine.js';
+import {friendlyRoute,hintRoute,shortestPathMultiplicity,RANGES,MIN_OPTIMAL,MAX_SHORTCUTS,MAX_EXTRA_CHANGES,REFERENCE_BANDS,ENDPOINT_BANDS} from '../src/engine.js';
 test('shortest-route tie breaking considers the familiarity of the full path',()=>{
  const graph={edges:[[1,3],[0,2],[1,5],[0,4],[3,5],[2,4]],familiarity:[0,0,4,1,1,0]};
  assert.deepEqual(route(graph.edges,0,5),[0,1,2,5]);
@@ -101,9 +101,12 @@ test('all new puzzle benchmarks are independently verified in their defined fami
    assert.ok(allow(a)&&allow(b));
    assert.ok(p.reference>=min&&p.reference<=max);
    assert.ok(p.optimal>=MIN_OPTIMAL[level]);
-   assert.ok(p.reference-p.optimal<=[1,2,2,3,4][level]);
+   assert.ok(p.reference-p.optimal<=MAX_SHORTCUTS[level]);
+   assert.equal(g.categories[a],0);assert.equal(g.categories[b],0);
+   const extra=p.reference-distance(p.start,p.target);assert.ok(extra<=MAX_EXTRA_CHANGES[level]);
    const key=p.length+':'+a;if(!cache.has(key))cache.set(key,bfs(g.edges,a,allow).dist);
    assert.equal(cache.get(key)[b],p.reference,p.id);
+   if(level===0&&extra>0)assert.equal(shortestPathMultiplicity(g.edges,cache.get(key),a)[b],2,p.id);
    const pair=[p.start,p.target].sort().join(':');assert.ok(!pairs.has(pair));pairs.add(pair);
   }
  }
@@ -172,4 +175,49 @@ test('supplement fills gaps without overwriting definitions or promoting unrevie
  assert.throws(()=>mergeDefinitions(base,{...supplement,version:'other'}),/updating/);
  const report=JSON.parse(fs.readFileSync('public/data/report.json'));
  assert.ok(report.report.reduce((n,r)=>n+r.defined,0)>61000);
+});
+
+test('hint chooses a defined familiar detour only when it fits the scoring budget',()=>{
+ // AAA -> BAA -> BBA -> BBB (rare shortcut), or a four-step ordinary route.
+ const graph={words:['AAA','BAA','BBA','BBB','AAC','ABC','BBC'],edges:[[1,4],[0,2],[1,3],[2,6],[0,5],[4,6],[5,3]],familiarity:[0,4,4,0,0,0,0],defined:[1,1,1,1,1,1,1],categories:[0,0,0,0,0,0,0]};
+ assert.deepEqual(friendlyRoute(graph,0,3),[0,1,2,3]);
+ assert.deepEqual(hintRoute(graph,0,3,{level:0,remainingMoves:4}),[0,4,5,6,3]);
+ assert.deepEqual(hintRoute(graph,0,3,{level:0,remainingMoves:3}),[0,1,2,3]);
+ assert.deepEqual(hintRoute(graph,0,3,{level:0,remainingMoves:0}),[0,1,2,3]);
+ graph.familiarity[0]=4; // rare word entered by player must not block a familiar hint
+ assert.deepEqual(hintRoute(graph,0,3,{level:0,remainingMoves:4}),[0,4,5,6,3]);
+ graph.categories[4]=CATEGORY.SLANG;
+ assert.deepEqual(hintRoute(graph,0,3,{rules:0,level:0,remainingMoves:4}),[0,1,2,3]);
+ assert.deepEqual(hintRoute(graph,0,3,{rules:DEFAULT_RULES,level:0,remainingMoves:4}),[0,4,5,6,3]);
+ graph.categories[4]=CATEGORY.VULGAR;
+ assert.deepEqual(hintRoute(graph,0,3,{rules:0,level:0,remainingMoves:4}),[0,1,2,3]);
+ assert.deepEqual(hintRoute(graph,0,3,{rules:ALL_RULES,level:0,remainingMoves:4}),[0,1,2,3]);
+ graph.categories[4]=0;graph.defined[4]=0;
+ assert.deepEqual(hintRoute(graph,0,3,{level:0,remainingMoves:4}),[0,1,2,3]);
+ assert.equal(hintRoute(graph,-1,3),null);
+ assert.deepEqual(hintRoute(graph,3,3),[3]);
+});
+test('shortest-route multiplicity detects alternate paths without counting longer routes',()=>{
+ const edges=[[1,2],[0,3],[0,3],[1,2,4],[3]];
+ const {dist}=bfs(edges,0);assert.deepEqual([...shortestPathMultiplicity(edges,dist,0)],[1,1,1,2,2]);
+});
+test('all new typical puzzles begin with a defined hint route within difficulty and goal',()=>{
+ const data=JSON.parse(fs.readFileSync('public/data/graph.json'));
+ const lookups=Object.fromEntries(Object.entries(data.graphs).map(([n,g])=>[n,makeLookup(g)]));
+ for(let level=0;level<5;level++){
+  const [lo,hi]=TYPICAL_LENGTHS[level];
+  for(const p of data.pools[level].filter(p=>p.length>=lo&&p.length<=hi)){
+   const g=data.graphs[p.length],l=lookups[p.length],a=l.get(p.start),b=l.get(p.target);
+   const route=hintRoute(g,a,b,{level,rules:p.rules,remainingMoves:p.reference+1});
+   assert.ok(route,p.id);assert.equal(route[0],a);assert.equal(route.at(-1),b);
+   assert.ok(route.length-1<=p.reference+1,p.id);
+   assert.ok(route.length-1<=p.optimal+MAX_SHORTCUTS[level],p.id);
+   for(let i=0;i<route.length;i++){
+    assert.ok(wordAllowed(g,route[i],p.rules),p.id);
+    assert.ok(g.defined[route[i]],p.id);
+    assert.ok(g.familiarity[route[i]]<=REFERENCE_BANDS[level],p.id);
+    if(i)assert.equal(distance(g.words[route[i-1]],g.words[route[i]]),1,p.id);
+   }
+  }
+ }
 });

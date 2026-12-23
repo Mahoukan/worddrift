@@ -1,6 +1,6 @@
 <script>
 import { onMount } from 'svelte';
-import { LEVELS, distance, friendlyRoute, makeLookup, validateMove, rating, score, pickPuzzle, dailyPuzzle, localDate, timeText, getDailyStreak, pointsForScore, pointsForRecord, emptySeries, addToSeries, restoreSeries, trialPoints, compareTrials, matchTotals, matchWinner, migratePuzzle, CATEGORY, DEFAULT_RULES, normalizeRules, wordAllowed, rulesLabel } from './engine.js';
+import { LEVELS, distance, friendlyRoute, hintRoute, makeLookup, validateMove, rating, score, pickPuzzle, dailyPuzzle, localDate, timeText, getDailyStreak, pointsForScore, pointsForRecord, emptySeries, addToSeries, restoreSeries, trialPoints, compareTrials, matchTotals, matchWinner, migratePuzzle, CATEGORY, DEFAULT_RULES, normalizeRules, wordAllowed, rulesLabel } from './engine.js';
 import { loadState,saveState } from './storage.js';
 import { mergeDefinitions } from './definitions.js';
 
@@ -123,7 +123,7 @@ function submit(){
  persist();
 }
 function undo(){if(!session||session.duel||session.history.length<=1)return;session={...session,history:session.history.slice(0,-1)};current=session.history.at(-1);draft=current;cursor=0;feedback='Move undone. Its cost still counts.';persist();}
-function hint(){if(!graph||session.mode==='trial'||session.duel||(session.mode==='pass'&&match?.style==='speed'))return;const ids=friendlyRoute(graph,lookup[session.puzzle.length].get(current),lookup[session.puzzle.length].get(session.puzzle.target),i=>wordAllowed(graph,i,session.puzzle.rules));if(!ids||ids.length<2){feedback='No route available.';return;}session={...session,hints:session.hints+1};feedback='Try '+graph.words[ids[1]].toLowerCase()+'.';persist();}
+function hint(){if(!graph||session.mode==='trial'||session.duel||(session.mode==='pass'&&match?.style==='speed'))return;const ids=hintRoute(graph,lookup[session.puzzle.length].get(current),lookup[session.puzzle.length].get(session.puzzle.target),{rules:session.puzzle.rules,level:session.puzzle.difficulty,remainingMoves:session.puzzle.reference+2-session.moves-session.hints-1});if(!ids||ids.length<2){feedback='No route available.';return;}session={...session,hints:session.hints+1};feedback='Try '+graph.words[ids[1]].toLowerCase()+'.';persist();}
 function optimal(p){const g=data.graphs[p.length],l=lookup[p.length];if(!g||!l?.has(p.start)||!l.has(p.target))return [];return (friendlyRoute(g,l.get(p.start),l.get(p.target),i=>wordAllowed(g,i,p.rules))||[]).map(i=>g.words[i]);}
 function record(solved,reason=''){
  const p=session.puzzle;const r={id:Date.now()+'-'+Math.random().toString(36).slice(2,8),mode:session.mode,puzzle:p,history:[...session.history],moves:session.moves,hints:session.hints,seconds:Math.floor((Date.now()-session.started)/1000),score:score(session.moves,session.hints,p),solved,date:session.date||today,official:!!session.official,countsForStreak:!!session.official&&session.date===localDate(),reason,style:session.style,lengthChoice:session.lengthChoice,round:session.round??match?.round,player:session.player};

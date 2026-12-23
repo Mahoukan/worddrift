@@ -1,6 +1,9 @@
 export const LEVELS = ['Easy','Medium','Hard','Expert','Master'];
 export const RANGES = [[2,3],[4,5],[6,7],[8,10],[11,16]];
 export const MIN_OPTIMAL = [2,3,5,6,8];
+export const MAX_SHORTCUTS = [1,2,2,3,4];
+// Extra moves compared with the count of differing letters; not the true BFS optimum.
+export const MAX_EXTRA_CHANGES = [1,2,Infinity,Infinity,Infinity];
 export const REFERENCE_BANDS = [0,1,2,3,4];
 export const ENDPOINT_BANDS = [0,1,1,2,2];
 export const CATEGORY=Object.freeze({SLANG:1,VULGAR:2,GEO:4});
@@ -33,13 +36,25 @@ export function route(edges,start,target,allowed=()=>true){
   const result=[];for(let id=target;id!==-1;id=parent[id]) result.push(id);
   return result.reverse();
 }
-// Among shortest paths, prefer the one with lowest total familiarity cost.
-// Descending BFS distances form an acyclic graph, so memoisation is linear in
-// the part of the graph that can take part in a shortest path.
-export function friendlyRoute(graph,start,target,allowed=i=>!graph.categories||wordAllowed(graph,i)){
-  const {edges,familiarity}=graph;
-  if(!familiarity)return route(edges,start,target,allowed);
-  const {dist}=bfs(edges,target,allowed);
+// Count distinct shortest paths (saturated at two), using a previously
+// computed BFS distance map. The graph stays unchanged; only difficulty uses this.
+export function shortestPathMultiplicity(edges,dist,start){
+  const count=new Uint8Array(edges.length),queue=new Int32Array(edges.length);
+  if(dist[start]!==0)return count;
+  let head=0,tail=0;queue[tail++]=start;count[start]=1;
+  while(head<tail){
+    const a=queue[head++];
+    for(const b of edges[a])if(dist[b]===dist[a]+1){
+      if(!count[b])queue[tail++]=b;
+      count[b]=Math.min(2,count[b]+count[a]);
+    }
+  }
+  return count;
+}
+// Among shortest paths, prefer familiar words with definitions. This is
+// still strictly a shortest-route calculation, including in puzzle review.
+function routeByDistance(graph,start,target,dist){
+  const {edges,familiarity,categories,defined}=graph;
   if(!Number.isInteger(start)||dist[start]===undefined||dist[start]<0)return null;
   const costs=new Float64Array(edges.length).fill(-1),next=new Int32Array(edges.length).fill(-1);
   costs[target]=0;
@@ -47,8 +62,8 @@ export function friendlyRoute(graph,start,target,allowed=i=>!graph.categories||w
   function cost(a){
     if(costs[a]>=0)return costs[a];
     let best=Infinity;
-    for(const b of edges[a])if(dist[b]===dist[a]-1&&allowed(b)){
-      const value=(weight[familiarity[b]]??30)+cost(b);
+    for(const b of edges[a])if(dist[b]===dist[a]-1){
+      const value=(weight[familiarity?.[b]]??0)+(defined&&!defined[b]?80:0)+((categories?.[b]||0)&(CATEGORY.GEO|CATEGORY.VULGAR)?40:0)+((categories?.[b]||0)&CATEGORY.SLANG?2:0)+cost(b);
       if(value<best){best=value;next[a]=b;}
     }
     return costs[a]=best;
@@ -56,6 +71,38 @@ export function friendlyRoute(graph,start,target,allowed=i=>!graph.categories||w
   cost(start);const result=[start];
   while(result.at(-1)!==target){const n=next[result.at(-1)];if(n<0)return null;result.push(n);}
   return result;
+}
+export function friendlyRoute(graph,start,target,allowed=i=>!graph.categories||wordAllowed(graph,i)){
+  if(!Number.isInteger(start)||!allowed(start)||!Number.isInteger(target)||!allowed(target))return null;
+  return routeByDistance(graph,start,target,bfs(graph.edges,target,allowed).dist);
+}
+// A hint is not necessarily an optimal route. First determine the true shortest
+// distance with the player's settings. Then prefer the lowest vocabulary band
+// with definitions, provided a small detour fits the scoring goal. Existing
+// unusual player words/targets are allowed as endpoints, not as intermediate hints.
+export function hintRoute(graph,start,target,{rules=DEFAULT_RULES,level=0,remainingMoves=Infinity}={}){
+  const allowed=i=>wordAllowed(graph,i,rules);
+  if(!allowed(start)||!allowed(target))return null;
+  const all=bfs(graph.edges,target,allowed).dist;
+  const shortest=all[start];
+  if(shortest<0)return null;
+  if(shortest===0)return [start];
+  const budget=Math.max(shortest,Math.min(shortest+(MAX_SHORTCUTS[level]??1),remainingMoves));
+  // Voluntarily avoid vulgar/place words even in opt-in games if a defined
+  // ordinary route exists within budget. Never bypass the selected rules.
+  for(const avoidOptional of [true,false]){
+    if(!avoidOptional&&!(normalizeRules(rules)&(CATEGORY.VULGAR|CATEGORY.GEO)))break;
+    for(let band=0;band<=4;band++){
+      const prefer=i=>allowed(i)&&(i===start||i===target||
+        (!graph.defined||graph.defined[i])&&(graph.familiarity?.[i]??0)<=band&&
+        (!avoidOptional||!((graph.categories?.[i]||0)&(CATEGORY.VULGAR|CATEGORY.GEO))));
+      const dist=bfs(graph.edges,target,prefer).dist;
+      if(dist[start]>=0&&dist[start]<=budget)return routeByDistance(graph,start,target,dist);
+    }
+  }
+  // If no defined, familiar route fits, give an actual shortest route rather
+  // than abandon a solvable game or charge the player for a needless detour.
+  return routeByDistance(graph,start,target,all);
 }
 export function makeLookup(graph){return new Map(graph.words.map((word,i)=>[word,i]));}
 export function rating(score){return score<=-3?'Pathbreaker':score===-2?'Flawless':score===-1?'Sharp':score===0?'On Target':score===1?'Detour':score===2?'Long Way':'Scenic Route';}
@@ -91,8 +138,9 @@ export function pickPuzzle(data,level,length='auto',recent=[],random=Math.random
     const allow=i=>wordAllowed(g,i,rules);
     const refAllow=i=>allow(i)&&(!g.defined||g.defined[i])&&g.familiarity[i]<=REFERENCE_BANDS[level];
     if(!refAllow(a)||!refAllow(b))continue;
-    const optimal=bfs(g.edges,a,allow).dist[b],reference=bfs(g.edges,a,refAllow).dist[b];
-    if(optimal<MIN_OPTIMAL[level]||reference<RANGES[level][0]||reference>RANGES[level][1]||reference-optimal>[1,2,2,3,4][level])continue;
+    const optimal=bfs(g.edges,a,allow).dist[b],refDist=bfs(g.edges,a,refAllow).dist,reference=refDist[b],extra=reference-distance(p.start,p.target);
+    if(optimal<MIN_OPTIMAL[level]||reference<RANGES[level][0]||reference>RANGES[level][1]||reference-optimal>MAX_SHORTCUTS[level]||extra>MAX_EXTRA_CHANGES[level])continue;
+    if(level===0&&extra>0&&shortestPathMultiplicity(g.edges,refDist,a)[b]<2)continue;
     return {...p,optimal,reference,rules};
   }
   return null;

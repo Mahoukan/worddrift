@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {buildGraph,bfs,RANGES,MIN_OPTIMAL,REFERENCE_BANDS,ENDPOINT_BANDS,seedFrom,rng,TYPICAL_LENGTHS,CATEGORY,DEFAULT_RULES,wordAllowed} from '../src/engine.js';
+import {buildGraph,bfs,distance,shortestPathMultiplicity,RANGES,MIN_OPTIMAL,MAX_SHORTCUTS,MAX_EXTRA_CHANGES,REFERENCE_BANDS,ENDPOINT_BANDS,seedFrom,rng,TYPICAL_LENGTHS,CATEGORY,DEFAULT_RULES,wordAllowed} from '../src/engine.js';
 import frequencyWords from 'norvig-frequencies';
 import {curated} from './curated-words.mjs';
 import {isBlocked,isRomanNumeral,offensiveGloss,abbreviationGloss,slurGloss} from './word-policy.mjs';
 
 import {excludeReviewed,lexicalized,slangReviewed,vulgarReviewed,genericTechnical,clinicalReviewed,geoReviewed} from './reviewed-words.mjs';
 import {reviewedDefinitions} from './definition-review.mjs';
-const VERSION='dictionary-7';
+const VERSION='dictionary-8';
 const frequencyRank=new Map(frequencyWords.map((w,i)=>[w.toLowerCase(),i+1]));
 const familiarityOverrides=new Map(curated.filter(x=>Number.isInteger(x[3])).map(x=>[x[0],x[3]]));
 const dir=path.resolve('node_modules/wordnet-db/dict');
@@ -293,19 +293,22 @@ for(let length=3;length<=8;length++){
  for(let level=0;level<5;level++){
   const [min,max]=RANGES[level];
   const allowed=i=>defaultAllowed(i)&&defined[i]&&bands[i]<=REFERENCE_BANDS[level];
-  const end=words.map((_,i)=>i).filter(i=>bands[i]<=ENDPOINT_BANDS[level]&&allowed(i)&&edges[i].length);
+  const end=words.map((_,i)=>i).filter(i=>bands[i]<=ENDPOINT_BANDS[level]&&categories[i]===0&&allowed(i)&&edges[i].length);
   const used=new Set(),usage=new Map();let added=0;
   for(const a of shuffle(end.slice()).slice(0,420)){
    if((usage.get(a)||0)>=5)continue;
    const ref=bfs(edges,a,allowed).dist;
-   const candidates=end.filter(b=>b!==a&&ref[b]>=min&&ref[b]<=max&&(usage.get(b)||0)<5);
+   const paths=level===0?shortestPathMultiplicity(edges,ref,a):null;
+   const candidates=end.filter(b=>b!==a&&ref[b]>=min&&ref[b]<=max&&(usage.get(b)||0)<5&&ref[b]-distance(words[a],words[b])<=MAX_EXTRA_CHANGES[level]&&
+    // Easy detours must offer more than one familiar shortest route.
+    (level!==0||ref[b]===distance(words[a],words[b])||paths[b]>=2));
    if(!candidates.length)continue;
    const all=bfs(edges,a,defaultAllowed).dist;
-   const targets=shuffle(candidates.filter(b=>all[b]>=MIN_OPTIMAL[level]&&ref[b]-all[b]<=[1,2,2,3,4][level]));
+   const targets=shuffle(candidates.filter(b=>all[b]>=MIN_OPTIMAL[level]&&ref[b]-all[b]<=MAX_SHORTCUTS[level]));
    for(const b of targets.slice(0,Math.min(4,5-(usage.get(a)||0)))){
     const key=[words[a],words[b]].sort().join(':');if(used.has(key))continue;used.add(key);
     usage.set(a,(usage.get(a)||0)+1);usage.set(b,(usage.get(b)||0)+1);
-    pools[level].push({id:'v7-'+level+'-'+words[a]+'-'+words[b],start:words[a],target:words[b],difficulty:level,length,reference:ref[b],optimal:all[b],dictionary:VERSION,rules:DEFAULT_RULES});
+    pools[level].push({id:'v8-'+level+'-'+words[a]+'-'+words[b],start:words[a],target:words[b],difficulty:level,length,reference:ref[b],optimal:all[b],dictionary:VERSION,rules:DEFAULT_RULES});
     if(++added>=160)break;
    }
    if(added>=160)break;
@@ -339,7 +342,7 @@ for(let d=start;d<=endDate;d.setUTCDate(d.getUTCDate()+1)){
   }
   const [lo,hi]=TYPICAL_LENGTHS[level];const pool=items.filter(p=>p.length>=lo&&p.length<=hi);
   const list=pool.length?pool:items;if(!list.length)throw Error('No puzzles for level '+level);
-  return list[Math.floor(rng(seedFrom('daily-v7:'+key+':'+level))()*list.length)].id;
+  return list[Math.floor(rng(seedFrom('daily-v8:'+key+':'+level))()*list.length)].id;
  });
 }
 if(replaced){fs.writeFileSync('.dictionary-cache/failed-graph.json',JSON.stringify({version:VERSION,graphs}));throw Error('Published daily assignments require review: '+replaced);}
@@ -347,7 +350,7 @@ fs.writeFileSync('.dictionary-cache/review-report.json',JSON.stringify({excluded
 fs.writeFileSync(path.join(out,'graph.json'),JSON.stringify({version:VERSION,graphs,pools,daily,dailyArchive}));
 fs.writeFileSync(path.join(out,'definitions.json'),JSON.stringify({...definitions,version:VERSION}));
 fs.writeFileSync(path.join(out,'wiktionary-definitions.json'),JSON.stringify({...supplement,version:VERSION,license:'CC BY-SA 4.0',attribution:'English Wiktionary contributors; see WIKTIONARY-LICENSE.txt'}));
-fs.writeFileSync(path.join(out,'report.json'),JSON.stringify({version:VERSION,report,definitionReview:{reviewed:reviewedDefinitionWords.size,wiktionary:supplemented.size,defaultAdded:[...previousUndefined].filter(w=>lex.get(w)?.defs.length&&!(lex.get(w).category&~DEFAULT_RULES)).length,remaining:[...lex].filter(([,v])=>!v.defs.length&&!(v.category&~DEFAULT_RULES)).length},pools:pools.map(p=>p.length),archive:{preserved,replaced,shortestLonger},quality:pools.map((p,level)=>({level,referenceRange:RANGES[level],minOptimal:MIN_OPTIMAL[level],referenceBand:REFERENCE_BANDS[level],endpointBand:ENDPOINT_BANDS[level],byLength:Object.fromEntries([3,4,5,6,7,8].map(n=>[n,p.filter(x=>x.length===n).length])),shortcuts:p.filter(x=>x.reference>x.optimal).length})),notes:'English Speller Database (2026) and Open English WordNet 2025 supplement SCOWL and Princeton WordNet 3.1, spelling-attested WordNet 3.0 exception inflections and reviewed contemporary/function words. Norvig corpus ranks plus spelling tiers and sense tags estimate familiarity; these do not determine valid moves. New puzzle benchmarks require defined, familiarity-appropriate paths and bounded shortcuts. Content filtering and definition coverage remain incomplete.'},null,2));
+fs.writeFileSync(path.join(out,'report.json'),JSON.stringify({version:VERSION,report,definitionReview:{reviewed:reviewedDefinitionWords.size,wiktionary:supplemented.size,defaultAdded:[...previousUndefined].filter(w=>lex.get(w)?.defs.length&&!(lex.get(w).category&~DEFAULT_RULES)).length,remaining:[...lex].filter(([,v])=>!v.defs.length&&!(v.category&~DEFAULT_RULES)).length},pools:pools.map(p=>p.length),archive:{preserved,replaced,shortestLonger},quality:pools.map((p,level)=>({level,referenceRange:RANGES[level],minOptimal:MIN_OPTIMAL[level],referenceBand:REFERENCE_BANDS[level],endpointBand:ENDPOINT_BANDS[level],maxExtraChanges:Number.isFinite(MAX_EXTRA_CHANGES[level])?MAX_EXTRA_CHANGES[level]:null,maxShortcut:MAX_SHORTCUTS[level],standardEndpoints:true,byLength:Object.fromEntries([3,4,5,6,7,8].map(n=>[n,p.filter(x=>x.length===n).length])),shortcuts:p.filter(x=>x.reference>x.optimal).length})),notes:'English Speller Database (2026) and Open English WordNet 2025 supplement SCOWL and Princeton WordNet 3.1, spelling-attested WordNet 3.0 exception inflections and reviewed contemporary/function words. Norvig corpus ranks plus spelling tiers and sense tags estimate familiarity; these do not determine valid moves. New puzzle benchmarks require defined, familiarity-appropriate paths and bounded shortcuts. Content filtering and definition coverage remain incomplete.'},null,2));
 const header=read('data.noun').split(/\r?\n/).filter(l=>/^  \d+ /.test(l)).slice(0,29).map(l=>l.replace(/^\s*\d+ /,'')).join('\n');
 fs.writeFileSync(path.join(out,'WORDNET-LICENSE.txt'),header+'\n');
 fs.copyFileSync(path.join(scowlDir,'Copyright'),path.join(out,'SCOWL-LICENSE.txt'));
