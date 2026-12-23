@@ -1,0 +1,147 @@
+from playwright.sync_api import sync_playwright, expect
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+import os, shutil
+
+class QuietHandler(SimpleHTTPRequestHandler):
+ def log_message(self, format, *args): pass
+
+# Serve the actual production build on a loopback origin with no external dependencies.
+root=Path(__file__).resolve().parents[1]
+server=ThreadingHTTPServer(('127.0.0.1',0),partial(QuietHandler,directory=root/'dist'))
+Thread(target=server.serve_forever,daemon=True).start()
+URL=f'http://127.0.0.1:{server.server_port}/'
+chrome=os.environ.get('CHROME_BIN') or shutil.which('google-chrome') or shutil.which('chromium')
+with sync_playwright() as p:
+ browser=p.chromium.launch(executable_path=chrome,headless=True,args=['--no-sandbox'])
+ ctx=browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,device_scale_factor=1)
+ # Stub only optional feedback hardware. The game and state use their real implementations.
+ ctx.add_init_script("window.__vibrations=[]; Object.defineProperty(navigator,'vibrate',{value:p=>{window.__vibrations.push(p);return true;}, configurable:true});")
+ page=ctx.new_page()
+ errors=[]
+ page.on('pageerror',lambda e:errors.append(str(e)))
+ page.goto(URL,wait_until='domcontentloaded')
+ expect(page.get_by_role('heading',name='Daily puzzles')).to_be_visible(timeout=45000)
+ def no_overflow(label):
+  sizes=page.evaluate("({w:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth})")
+  assert sizes['scroll']<=sizes['w']+1,(label,sizes)
+ def settings():
+  page.get_by_role('button',name='Settings',exact=True).click()
+  expect(page.get_by_role('heading',name='Settings',exact=True)).to_be_focused()
+ settings()
+ expect(page.get_by_label('Sound effects')).not_to_be_checked()
+ expect(page.get_by_label('Vibration')).not_to_be_checked()
+ page.get_by_label('Text size').select_option('extra-large')
+ page.get_by_label('High contrast').check()
+ page.get_by_label('Reduce motion').check()
+ page.get_by_label('Vibration').check()
+ page.get_by_label('Sound effects').check()
+ assert page.evaluate("getComputedStyle(document.documentElement).fontSize")=='24px'
+ assert page.evaluate("document.documentElement.dataset.contrast")=='high'
+ assert page.evaluate("window.__vibrations.length")>=1
+ no_overflow('settings 390 XL')
+ 
+ page.get_by_role('button',name='How to play').click()
+ page.get_by_role('button',name='Try the tutorial').click()
+ expect(page.get_by_role('button',name='Letter 1: P')).to_be_focused()
+ assert page.locator('.word-editor button[tabindex="0"]').count()==1
+ page.keyboard.press('ArrowRight')
+ expect(page.get_by_role('button',name='Letter 2: E')).to_be_focused()
+ page.keyboard.press('Home')
+ page.keyboard.type('B')
+ expect(page.locator('.word-editor')).to_have_text('bear')
+ expect(page.get_by_role('button',name='Letter 2: E')).to_be_focused()
+ # Enter on another control must activate that control instead of committing the draft.
+ page.get_by_role('button',name='Hint',exact=True).focus()
+ page.keyboard.press('Enter')
+ expect(page.locator('.feedback')).to_contain_text('Try ')
+ expect(page.locator('.game-meta')).to_contain_text('0 moves + 1 hint')
+ assert page.evaluate("window.__vibrations.length")>=2
+ page.locator('.letter').nth(0).focus()
+ page.keyboard.press('Enter')
+ expect(page.locator('.game-meta')).to_contain_text('1 move')
+ expect(page.locator('.sr-only[role=status]')).to_have_text('Accepted bear. 1 move.')
+ # Letter editor reset and backspace work without committing.
+ page.keyboard.type('z')
+ page.keyboard.press('Escape')
+ expect(page.locator('.word-editor')).to_have_text('bear')
+ page.keyboard.type('x')
+ page.keyboard.press('Enter')
+ expect(page.locator('.feedback')).not_to_contain_text('Select a letter')
+ expect(page.locator('.game-meta')).to_contain_text('1 move')
+ # Modal keyboard containment and Escape; no move submitted.
+ page.get_by_role('button',name='Give up',exact=True).focus()
+ page.keyboard.press('Enter')
+ dialog=page.get_by_role('dialog',name='Are you sure?')
+ expect(dialog).to_be_visible()
+ expect(dialog.get_by_role('button',name='Cancel')).to_be_focused()
+ page.keyboard.press('Tab')
+ expect(dialog.get_by_role('button',name='Confirm')).to_be_focused()
+ page.keyboard.press('Escape')
+ expect(dialog).not_to_be_visible()
+ expect(page.get_by_role('button',name='Give up',exact=True)).to_be_focused()
+ expect(page.locator('.game-meta')).to_contain_text('1 move')
+ page.get_by_role('button',name='Report word',exact=True).click()
+ expect(page.get_by_role('dialog',name='Report word')).to_be_visible()
+ page.keyboard.press('Escape')
+ expect(page.get_by_role('dialog',name='Report word')).not_to_be_visible()
+ # Resume, on-screen keyboard + Enter physical editing.
+ page.locator('.letter').nth(0).click()
+ page.keyboard.press('Escape')
+ page.keyboard.press('ArrowRight')
+ page.get_by_role('group',name='On-screen keyboard').get_by_role('button',name='O',exact=True).click()
+ expect(page.locator('.word-editor')).to_have_text('boar')
+ page.get_by_role('button',name='Submit word').click()
+ page.keyboard.press('End')
+ page.keyboard.type('t')
+ page.keyboard.press('Enter')
+ expect(page.get_by_role('heading',name='Sharp')).to_be_visible() # 3 moves + 1 hint; tutorial reference goal 5
+ no_overflow('result 390 XL')
+ # Settings persisted and can use the dark high contrast palette.
+ settings()
+ page.get_by_label('Theme').select_option('dark')
+ page.wait_for_timeout(200)
+ page.reload(wait_until='domcontentloaded')
+ expect(page.get_by_role('heading',name='Daily puzzles')).to_be_visible(timeout=45000)
+ settings()
+ expect(page.get_by_label('Text size')).to_have_value('extra-large')
+ expect(page.get_by_label('High contrast')).to_be_checked()
+ expect(page.get_by_label('Theme')).to_have_value('dark')
+ assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--ink').trim()")=='#fffef7'
+ # At 320px, large text should reflow without page-level horizontal scrolling.
+ page.set_viewport_size({'width':320,'height':720})
+ no_overflow('settings 320 XL dark')
+ page.get_by_role('button',name='Statistics',exact=True).click()
+ for tab in ['Overview','Daily','Endless','Time trial','Pass & play']:
+  page.get_by_role('button',name=tab,exact=True).click()
+  no_overflow('stats '+tab)
+ page.get_by_role('button',name='Worddrift home').click()
+ no_overflow('menu 320 XL')
+ page.get_by_role('button',name='Endless',exact=False).click()
+ # Long-word fit under extra-large typography.
+ page.get_by_label('Difficulty').select_option(label=page.get_by_label('Difficulty').locator('option').all_text_contents()[-1])
+ lengths=page.get_by_label('Word length').locator('option').all_text_contents()
+ print('Difficulty options:',lengths)
+ page.get_by_label('Word length').select_option(label=lengths[-1])
+ page.get_by_role('button',name='Start playing').click()
+ expect(page.locator('.word-editor')).to_be_visible(timeout=10000)
+ no_overflow('long word 320 XL dark')
+ assert page.locator('.word-editor').bounding_box()['width'] <= 296.5
+ 
+ page.set_viewport_size({'width':844,'height':390})
+ no_overflow('landscape XL')
+ page.set_viewport_size({'width':1280,'height':800})
+ no_overflow('desktop XL')
+ # Wait for offline precache and reload with network disabled.
+ page.wait_for_function("navigator.serviceWorker.controller !== null",timeout=45000)
+ ctx.set_offline(True)
+ page.reload(wait_until='domcontentloaded')
+ expect(page.get_by_role('heading',name='Daily puzzles')).to_be_visible(timeout=45000)
+ page.get_by_role('button',name='Continue playing').click()
+ expect(page.locator('.word-editor')).to_be_visible()
+ assert not errors,errors
+ print('PASS: keyboard, touch, dialogs, optional feedback, persisted settings, narrow/landscape/desktop layout, offline resume.')
+ browser.close()
+server.shutdown()

@@ -28,7 +28,7 @@ The production build generates the dictionary and puzzle graph from pinned spell
 - Local pass & play: multi-round score match, speed race and alternating duel.
 - Word definitions, hints, undo, shortest-route review, scoring and detailed mode-specific statistics.
 - Word reporting from accepted/rejected words and hints, with offline saved reports and optional anonymous submission through a pre-filled public Google Form.
-- Editorial, typography-led responsive layout with selectable lowercase letters, light/dark/system themes, IndexedDB progress with local storage fallback, manual JSON backup and offline cache.
+- Editorial, typography-led responsive layout with selectable lowercase letters, light/dark/system themes, adjustable text size and contrast, keyboard navigation, optional sound and vibration, IndexedDB progress with local storage fallback, manual JSON backup and offline cache.
 
 ## Dictionary and scoring
 
@@ -43,7 +43,7 @@ Edges represent exactly one letter changed; wildcard buckets create adjacency li
 - Further dictionary curation, full category classification, additional lexical sources, and further review of existing category classifications and undefined rare words.
 - Player-test difficulty calibration and continue correcting ambiguous or missing definitions.
 - Google Drive backup via Google Identity Services (requires an OAuth client configuration).
-- Device/browser QA, accessibility review, improved local records and storage migration between releases.
+- Device/browser QA, performance and storage optimisation, and final accessibility checks.
 
 This is an early playable release, not a complete production implementation of the development brief.
 
@@ -54,3 +54,9 @@ Report an accepted word beneath its definition, a rejected word or suggested hin
 ### Local statistics
 
 Statistics are derived from unique saved individual attempts, official daily results, complete Endless series totals, Time Trial summaries (grouped by exact settings and dictionary version), and completed local match summaries. Match player names serve as local identities; Duel outcomes are shown separately. Old records remain eligible for aggregate stats and daily streaks: the newest 2,000 records retain detailed route histories, while earlier records keep their score/date/puzzle/summary metadata. Earlier releases may have already discarded some records; no missing history is fabricated. New sessions, series, trials and matches carry stable local IDs to prepare for eventual backup merges.
+
+### Accessibility and feedback
+
+The default look is unchanged. Settings offer Standard, Large and Extra large text, high contrast in every theme, reduced motion (the operating system preference is always respected), and optional sound and vibration, both off by default. Unsupported feedback is disabled; some browsers or device settings may suppress feedback. Short sounds use synthesized Web Audio tones, with no audio assets or network calls. Puzzles retain a compact, single-line word editor.
+
+Keyboard users can Tab to the selected letter, use Left/Right or Home/End to select a position, type a replacement, press Enter to submit, Backspace/Delete to restore, or Escape to reset the draft. Tab moves to the other game controls, and Enter/Space activate focused buttons normally outside the editor. Confirmation dialogs use native modal focus containment and Escape cancellation. Page navigation moves focus to the new heading or game editor; live messages announce accepted moves and validation feedback. Text and non-colour cues remain visible without sound or vibration. This is an accessibility improvement, not a claim of complete WCAG conformance or testing with every assistive technology.

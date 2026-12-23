@@ -5,13 +5,17 @@ import { loadState,saveState,loadWordReports,saveWordReports } from './storage.j
 import { mergeDefinitions } from './definitions.js';
 import Stats from './Stats.svelte';
 import { retainRecords } from './stats.js';
+import { ACCESSIBILITY_DEFAULTS,normalizeAccessibility,gameKeyAction,createFeedback } from './accessibility.js';
 import { REPORT_REASONS, REPORT_NOTE_LIMIT, validReportWord, reasonForRejection, hintedWord, createWordReport, normalizeWordReports, addWordReport, reportFormUrl } from './reports.js';
 
 let data=null, defs=null, lookup={}, screen='menu', loading=true, error='', saveError='', dictionaryNotice='', offlineReady=false;
-let today=localDate(), now=Date.now(), settings={theme:'system',keyboard:true,history:false,dictionaryRules:DEFAULT_RULES}, records=[], session=null, match=null, trial=null, endlessResult=null;
+const defaultSettings=()=>({theme:'system',keyboard:true,history:false,dictionaryRules:DEFAULT_RULES,...ACCESSIBILITY_DEFAULTS});
+const gameFeedback=createFeedback();
+let today=localDate(), now=Date.now(), settings=defaultSettings(), records=[], session=null, match=null, trial=null, endlessResult=null;
 let selected=0, chosenLength='auto', endlessStyle='fixed', duration=120, matchStyle='score', matchRounds=3, player1='Player 1',player2='Player 2';
 let current='',draft='',cursor=0,feedback='',historyOpen=false,result=null,review=null, archiveDate=today, setupMode='endless', pending=null,confirmText='';
 let recent=[], installPrompt=null,statsTab='overview';
+let mainContent,confirmDialog,editor,announcement='';
 let wordReports=[],reportEditor=null,reportDialog,reportSaved=null,reportBusy=false,reportError='',reportOpened=false,online=navigator.onLine;
 $: rejectionReason=reasonForRejection(feedback);
 $: suggestedReportWord=hintedWord(feedback);
@@ -24,12 +28,12 @@ $: elapsed=session?Math.max(0,Math.floor(((session.ended||now)-session.started)/
 $: remaining=trial?Math.max(0,Math.ceil((trial.deadline-now)/1000)):0;
 $: customWordCount=data?Object.values(data.graphs).reduce((sum,g)=>sum+g.words.filter((w,i)=>wordAllowed(g,i,settings.dictionaryRules)).length,0):0;
 $: dailyCompleted=records.filter(r=>r.mode==='daily'&&r.date===today&&r.official&&r.solved).length;
-$: if(settings){document.documentElement.dataset.theme=settings.theme;document.documentElement.style.colorScheme=settings.theme==='system'?'light dark':settings.theme;document.querySelector('meta[name=theme-color]')?.setAttribute('content',settings.theme==='dark'||(settings.theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches)?'#20251f':'#f6f4ed');}
+$: if(settings){document.documentElement.dataset.theme=settings.theme;document.documentElement.dataset.textSize=settings.textSize;document.documentElement.dataset.contrast=settings.contrast?'high':'standard';document.documentElement.dataset.reduceMotion=settings.reducedMotion?'true':'false';document.documentElement.style.colorScheme=settings.theme==='system'?'light dark':settings.theme;document.querySelector('meta[name=theme-color]')?.setAttribute('content',settings.theme==='dark'||(settings.theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches)?'#20251f':'#f6f4ed');}
 $: lengths=data?[...new Set(data.pools[selected]?.map(p=>p.length)||[])].sort((a,b)=>a-b):[];
 $: if(chosenLength!=='auto'&&lengths.length&&!lengths.includes(Number(chosenLength)))chosenLength='auto';
 function snapshot(){return {settings,records,session,match,trial,recent,endlessResult};}
 function loadProgress(s){
- settings={...settings,...s.settings,dictionaryRules:normalizeRules(s.settings?.dictionaryRules)};records=retainRecords(s.records||[]);session=s.session||null;match=s.match||null;trial=s.trial||null;recent=s.recent||[];endlessResult=s.endlessResult||null;
+ settings={...defaultSettings(),...s.settings,...normalizeAccessibility(s.settings),dictionaryRules:normalizeRules(s.settings?.dictionaryRules)};records=retainRecords(s.records||[]);session=s.session||null;match=s.match||null;trial=s.trial||null;recent=s.recent||[];endlessResult=s.endlessResult||null;
  records=records.map(r=>r.mode==='trial-summary'?{...r,totalPoints:trialPoints(r,records)}:r);
  if(trial)trial={...trial,totalPoints:trialPoints(trial,records),dictionary:trial.dictionary===data.version?data.version:'mixed'};
  if(session?.mode==='endless')session={...session,series:restoreSeries(session,records)};
@@ -65,12 +69,19 @@ onMount(()=>{
  window.addEventListener('beforeinstallprompt',install);
  const network=()=>online=navigator.onLine;window.addEventListener('online',network);window.addEventListener('offline',network);
  const vis=()=>{if(document.visibilityState==='hidden')persist();};document.addEventListener('visibilitychange',vis);
- return()=>{alive=false;clearInterval(t);window.removeEventListener('beforeinstallprompt',install);window.removeEventListener('online',network);window.removeEventListener('offline',network);document.removeEventListener('visibilitychange',vis);};
+ return()=>{alive=false;gameFeedback.close();clearInterval(t);window.removeEventListener('beforeinstallprompt',install);window.removeEventListener('online',network);window.removeEventListener('offline',network);document.removeEventListener('visibilitychange',vis);};
 });
-function navigate(next){screen=next;feedback='';window.scrollTo({top:0,behavior:'instant'});}
+async function focusScreen(next){
+ await tick();
+ if(screen!==next||pending||reportEditor)return;
+ if(next==='game'&&editor){focusEditor();return;}
+ const heading=mainContent?.querySelector('h1')||mainContent;
+ if(heading){heading.setAttribute('tabindex','-1');heading.focus({preventScroll:true});}
+}
+function navigate(next){screen=next;feedback='';announcement='';window.scrollTo({top:0,behavior:'instant'});focusScreen(next);}
 function menu(){persist();navigate('menu');}
-function ask(text,action){confirmText=text;pending=action;}
-function resolveConfirm(yes){let action=pending;pending=null;if(yes)action?.();}
+async function ask(text,action){if(pending)return;confirmText=text;pending=action;await tick();if(pending&&!confirmDialog?.open)confirmDialog?.showModal();}
+function resolveConfirm(yes){const action=pending;confirmDialog?.close();pending=null;if(yes)action?.();}
 function newLocalId(){return Date.now()+'-'+(globalThis.crypto?.randomUUID?.()||Math.random().toString(36).slice(2));}
 function begin(puzzle,mode,extra={}){
  if(!puzzle){feedback='No puzzles available with those settings.';return;}
@@ -113,25 +124,42 @@ function resume(){
  if(session){hydrateGame();navigate('game');return;}
  if(endlessResult){result=endlessResult;navigate('results');}
 }
-function selectTile(i){cursor=i;feedback='';}
+function focusEditor(){editor?.querySelectorAll('.letter')[cursor]?.focus({preventScroll:true});}
+function followCursor(){if(editor?.contains(document.activeElement))tick().then(focusEditor);}
+function selectTile(i){cursor=i;feedback='';followCursor();}
+function resetDraft(){draft=current;cursor=0;feedback='';followCursor();}
 function typeLetter(letter){
  if(!session||screen!=='game')return;
- draft=draft.slice(0,cursor)+letter+draft.slice(cursor+1);cursor=Math.min(draft.length-1,cursor+1);feedback='';
+ draft=draft.slice(0,cursor)+letter+draft.slice(cursor+1);cursor=Math.min(draft.length-1,cursor+1);feedback='';followCursor();
 }
-function backspace(){if(!session)return;let i=cursor;if(draft[i]===current[i]&&i>0)i--;draft=draft.slice(0,i)+current[i]+draft.slice(i+1);cursor=i;feedback='';}
-function keydown(e){if(screen!=='game'||pending||reportEditor||e.ctrlKey||e.metaKey||e.altKey||['INPUT','TEXTAREA','SELECT','BUTTON'].includes(e.target?.tagName)&&e.key===' ')return;if(/^[a-z]$/i.test(e.key)){e.preventDefault();typeLetter(e.key.toUpperCase());}else if(e.key==='Enter'){e.preventDefault();submit();}else if(e.key==='Backspace'||e.key==='Delete'){e.preventDefault();backspace();}else if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();cursor=Math.min(draft.length-1,Math.max(0,cursor+(e.key==='ArrowLeft'?-1:1)));}}
+function backspace(){if(!session)return;let i=cursor;if(draft[i]===current[i]&&i>0)i--;draft=draft.slice(0,i)+current[i]+draft.slice(i+1);cursor=i;feedback='';followCursor();}
+function keydown(e){
+ if(screen!=='game'||!session||pending||reportEditor)return;
+ const target=e.target;
+ const scope=editor?.contains(target)?'editor':target?.closest?.('.keyboard')?'keyboard':target?.closest?.('button,a,input,textarea,select,[contenteditable],summary,[role=button]')?'control':'page';
+ const action=gameKeyAction(e,scope);if(!action)return;
+ e.preventDefault();
+ if(action.type==='letter')typeLetter(action.letter);
+ else if(action.type==='submit')submit();
+ else if(action.type==='backspace')backspace();
+ else if(action.type==='move'){cursor=Math.min(draft.length-1,Math.max(0,cursor+action.delta));followCursor();}
+ else if(action.type==='edge'){cursor=action.end?draft.length-1:0;followCursor();}
+ else if(action.type==='reset')resetDraft();
+}
+async function focusAfterMove(){await tick();if(screen==='game'&&!pending&&!reportEditor)focusEditor();}
 function submit(){
  if(!session||!graph)return;
  if(trial&&Date.now()>=trial.deadline){finishTrial();return;}
  const msg=validateMove(graph,lookup[session.puzzle.length],current,draft,session.history,session.duel,session.puzzle.rules);
- if(msg){feedback=msg;return;}
+ if(msg){feedback=msg;gameFeedback.play('invalid',settings);focusAfterMove();return;}
  current=draft;session={...session,history:[...session.history,current],moves:session.moves+1};cursor=0;feedback='';
- if(current===session.puzzle.target){completePuzzle();return;}
+ if(current===session.puzzle.target){gameFeedback.play('complete',settings);completePuzzle();return;}
+ gameFeedback.play('accept',settings);announcement='Accepted '+current.toLowerCase()+'. '+session.moves+(session.moves===1?' move.':' moves.')+(session.duel?' '+match.players[1-session.turn]+'’s turn.':'');
  if(session.duel){let next=1-session.turn;session={...session,turn:next};match={...match,turn:next};if(!graph.edges[lookup[session.puzzle.length].get(current)].some(i=>wordAllowed(graph,i,session.puzzle.rules)&&!session.history.includes(graph.words[i]))){finishRound(1-next,'No legal move remaining');return;}}
- persist();
+ persist();focusAfterMove();
 }
-function undo(){if(!session||session.duel||session.history.length<=1)return;session={...session,history:session.history.slice(0,-1),undos:Number.isFinite(session.undos)?session.undos+1:undefined};current=session.history.at(-1);draft=current;cursor=0;feedback='Move undone. Its cost still counts.';persist();}
-function hint(){if(!graph||session.mode==='trial'||session.duel||(session.mode==='pass'&&match?.style==='speed'))return;const ids=hintRoute(graph,lookup[session.puzzle.length].get(current),lookup[session.puzzle.length].get(session.puzzle.target),{rules:session.puzzle.rules,level:session.puzzle.difficulty,remainingMoves:session.puzzle.reference+2-session.moves-session.hints-1});if(!ids||ids.length<2){feedback='No route available.';return;}session={...session,hints:session.hints+1};feedback='Try '+graph.words[ids[1]].toLowerCase()+'.';persist();}
+function undo(){if(!session||session.duel||session.history.length<=1)return;session={...session,history:session.history.slice(0,-1),undos:Number.isFinite(session.undos)?session.undos+1:undefined};current=session.history.at(-1);draft=current;cursor=0;feedback='Move undone. Its cost still counts.';gameFeedback.play('undo',settings);persist();focusAfterMove();}
+function hint(){if(!graph||session.mode==='trial'||session.duel||(session.mode==='pass'&&match?.style==='speed'))return;const ids=hintRoute(graph,lookup[session.puzzle.length].get(current),lookup[session.puzzle.length].get(session.puzzle.target),{rules:session.puzzle.rules,level:session.puzzle.difficulty,remainingMoves:session.puzzle.reference+2-session.moves-session.hints-1});if(!ids||ids.length<2){feedback='No route available.';return;}session={...session,hints:session.hints+1};feedback='Try '+graph.words[ids[1]].toLowerCase()+'.';gameFeedback.play('hint',settings);persist();}
 function optimal(p){const g=data.graphs[p.length],l=lookup[p.length];if(!g||!l?.has(p.start)||!l.has(p.target))return [];return (friendlyRoute(g,l.get(p.start),l.get(p.target),i=>wordAllowed(g,i,p.rules))||[]).map(i=>g.words[i]);}
 function record(solved,reason=''){
  const p=session.puzzle;const r={id:newLocalId(),sessionId:session.sessionId,runId:session.runId,trialId:trial?.trialId,matchId:match?.matchId,undos:session.undos,mode:session.mode,puzzle:p,history:[...session.history],moves:session.moves,hints:session.hints,seconds:Math.floor((Date.now()-session.started)/1000),score:score(session.moves,session.hints,p),solved,date:session.date||today,official:!!session.official,countsForStreak:!!session.official&&session.date===localDate(),reason,style:session.style,lengthChoice:session.lengthChoice,round:session.round??match?.round,player:session.player};
@@ -171,7 +199,7 @@ function advanceEndless(){
 function skipEndless(){ask('Skip this puzzle?',()=>{result=record(false,'skipped');session=null;advanceEndless();});}
 function nextTrial(message=''){if(Date.now()>=trial.deadline){finishTrial();return;}begin(pick(trial.level,trial.lengthChoice),'trial');feedback=message;}
 function skipTrial(){if(!trial)return;if(Date.now()>=trial.deadline){finishTrial();return;}record(false,'skipped');trial={...trial,deadline:trial.deadline-5000,skips:trial.skips+1};nextTrial('Skipped · 5 seconds used');}
-function finishTrial(show=true){if(!trial)return;let summary={...trial,mode:'trial-summary',date:today,id:'trial-'+(trial.trialId||newLocalId())};records=retainRecords([summary,...records]);result=summary;trial=null;session=null;persist();if(show&&data)navigate('trialResult');}
+function finishTrial(show=true){if(!trial)return;if(show&&pending)resolveConfirm(false);let summary={...trial,mode:'trial-summary',date:today,id:'trial-'+(trial.trialId||newLocalId())};records=retainRecords([summary,...records]);result=summary;trial=null;session=null;persist();if(show&&data)navigate('trialResult');}
 function startMatchTurn(){
  if(match.style==='duel')begin(match.puzzle,'pass',{duel:true,turn:match.turn,round:match.round});
  else begin(match.puzzle,'pass',{player:match.turn,round:match.round});
@@ -212,7 +240,10 @@ function matchStanding(style,t,roundCount){
 function openReview(r){review=r;navigate('review');}
 function shareResult(){if(!result?.puzzle)return;const r=result;const txt='Worddrift · '+LEVELS[r.puzzle.difficulty]+' '+r.date+'\n'+(r.solved?rating(r.score)+' · '+r.moves+' moves'+(r.hints?' + '+r.hints+' '+(r.hints===1?'hint':'hints'):''):'Unsolved')+' · '+timeText(r.seconds)+'\n'+(r.mode==='endless'?pointsForRecord(r)+' points · ':'')+'Goal: '+(r.puzzle.reference+2)+'\n'+window.location.href.split('#')[0];if(navigator.share)navigator.share({text:txt}).catch(()=>{});else navigator.clipboard?.writeText(txt).then(()=>feedback='Copied to clipboard.').catch(()=>feedback='Could not copy result.');}
 function changeDictionaryRule(bit,value){const rules=normalizeRules(settings.dictionaryRules);changeSetting('dictionaryRules',value?rules|bit:rules&~bit);}
-function changeSetting(name,value){settings={...settings,[name]:value};persist();}
+function changeSetting(name,value){settings={...settings,[name]:value};persist();
+ if(value&&name==='sound')gameFeedback.play('preview',{sound:true,haptics:false});
+ if(value&&name==='haptics')gameFeedback.play('preview',{sound:false,haptics:true});
+}
 async function openWordReport(word='',reason=REPORT_REASONS[0],rules=settings.dictionaryRules){
  if(!data||reportEditor||reportBusy)return;
  reportEditor={word:word.toLowerCase(),reason,version:data.version,settings:rulesLabel(rules),note:''};
@@ -222,16 +253,16 @@ async function openWordReport(word='',reason=REPORT_REASONS[0],rules=settings.di
 }
 function closeWordReport(){
  if(reportBusy)return;
- reportDialog?.close();reportEditor=null;reportSaved=null;reportOpened=false;reportError='';
+ reportDialog?.close();reportEditor=null;reportSaved=null;reportOpened=false;reportError='';if(!document.activeElement||document.activeElement===document.body)focusScreen(screen);
 }
-function reportDialogClosed(){if(!reportBusy){reportEditor=null;reportSaved=null;reportOpened=false;reportError='';}}
+function reportDialogClosed(){if(!reportBusy){reportEditor=null;reportSaved=null;reportOpened=false;reportError='';if(document.activeElement===document.body)focusScreen(screen);}}
 async function saveReport(e){
  e.preventDefault();
  if(reportBusy||!reportEditor)return;
  reportBusy=true;reportError='';
  try{
   const added=addWordReport(wordReports,createWordReport(reportEditor));
-  await saveWordReports(added.reports);wordReports=added.reports;reportSaved=added.report;
+  await saveWordReports(added.reports);wordReports=added.reports;reportSaved=added.report;await tick();reportDialog?.querySelector('h2')?.focus();
  }catch(err){reportError=err.message||'Could not save this report.';}
  finally{reportBusy=false;}
 }
@@ -257,12 +288,13 @@ async function install(){if(installPrompt){await installPrompt.prompt();installP
 </script>
 
 <svelte:window onkeydown={keydown}/>
+<a class="skip-link" href="#main-content" onclick={e=>{e.preventDefault();mainContent?.focus();}}>Skip to content</a>
 <header class="topbar">
  <button class="brand" onclick={menu} aria-label="Worddrift home">worddrift<span class="branddot">.</span></button>
- <nav aria-label="Main navigation"><button title="How to play" aria-label="How to play" onclick={()=>navigate('how')}>Help</button><button title="Statistics" aria-label="Statistics" onclick={()=>navigate('stats')}>Stats</button><button title="Settings" aria-label="Settings" onclick={()=>navigate('settings')}>Settings</button></nav>
+ <nav aria-label="Main navigation"><button title="How to play" aria-label="How to play" aria-current={screen==='how'?'page':undefined} onclick={()=>navigate('how')}>Help</button><button title="Statistics" aria-label="Statistics" aria-current={screen==='stats'?'page':undefined} onclick={()=>navigate('stats')}>Stats</button><button title="Settings" aria-label="Settings" aria-current={['settings','reports'].includes(screen)?'page':undefined} onclick={()=>navigate('settings')}>Settings</button></nav>
 </header>
-<main class:game-page={screen==='game'} class="shell">
-{#if loading}<div class="center-state"><div class="spinner"></div><h2>Preparing your dictionary.</h2><p>Just a moment on your first visit.</p></div>
+<main id="main-content" tabindex="-1" bind:this={mainContent} class:game-page={screen==='game'} class="shell">
+{#if loading}<div class="center-state" role="status"><div class="spinner" aria-hidden="true"></div><h2>Preparing your dictionary.</h2><p>Just a moment on your first visit.</p></div>
 {:else if error}<div class="center-state"><h2>Couldn't load Worddrift.</h2><p>{error}</p><button class="primary" onclick={()=>location.reload()}>Try again</button></div>
 {:else if screen==='menu'}
  {#if session||match||trial||endlessResult}<button class="resume" onclick={resume}><span><strong>Continue playing</strong><small>{session?session.puzzle.start.toLowerCase()+' → '+session.puzzle.target.toLowerCase():match?'Pass & play':endlessResult?'Endless · '+(endlessResult.series?.points||0)+' points':'Time trial'}</small></span><span class="arrow">→</span></button>{/if}
@@ -297,14 +329,16 @@ async function install(){if(installPrompt){await installPrompt.prompt();installP
  {#if session.mode==='pass'&&match}<p class="turn-label">{match.players[session.duel?session.turn:session.player]}{session.duel?'’s turn':''} · Round {match.round}/{match.roundCount}</p>{/if}
  <div class="word-section"><span class="word-label">Target</span><div class="target-word" style="--n:{session.puzzle.length}">{session.puzzle.target.toLowerCase()}</div></div>
  <div class="drift-line" aria-hidden="true">↓</div>
- <div class="word-section"><span class="word-label">Current word</span><div class="word-editor" style="--n:{session.puzzle.length}" role="group" aria-label="Edit one letter">{#each draft.split('') as char,i}<button aria-label={'Letter '+(i+1)+': '+char} aria-pressed={cursor===i} class="letter" class:selected={cursor===i} class:changed={char!==current[i]} onclick={()=>selectTile(i)}>{char.toLowerCase()}</button>{/each}</div></div>
+ <div class="word-section"><span class="word-label">Current word</span><div class="word-editor" bind:this={editor} style="--n:{session.puzzle.length}" role="group" aria-label="Edit one letter" aria-describedby="editor-help">{#each draft.split('') as char,i}<button aria-label={'Letter '+(i+1)+': '+char+(char!==current[i]?', changed':'')} tabindex={cursor===i?0:-1} aria-pressed={cursor===i} class="letter" class:selected={cursor===i} class:changed={char!==current[i]} onclick={()=>selectTile(i)}>{char.toLowerCase()}</button>{/each}</div></div>
  <div class="definition">{#if draft!==current}<span class="accepted-label">{current.toLowerCase()} · </span>{/if}{#if definition}<span class="part">{definition.pos}</span><p>{definition.text}</p>{#if definition.source==='wiktionary'}<a class="definition-source" href={'https://en.wiktionary.org/wiki/'+encodeURIComponent(current.toLowerCase())+'#English'} target="_blank" rel="noopener noreferrer">Wiktionary</a>{/if}{:else}<p>No offline definition available.</p>{/if}<button class="report-link" onclick={()=>openWordReport(current,REPORT_REASONS[2],session.puzzle.rules)}>Report word</button></div>
  <div class="game-meta"><span>{session.moves} {session.moves===1?'move':'moves'}{session.hints?' + '+session.hints+(session.hints===1?' hint':' hints'):''}</span><span>Goal <strong>{session.puzzle.reference+2}</strong></span>{#if trial}<span>{trial.solved} solved{trial.totalPoints===null?'':' · '+trial.totalPoints+' pts'}</span>{:else if session.mode==='endless'&&session.series?.played}<span>{session.series.points} pts</span>{/if}</div>
  <div class="game-actions"><button class="secondary" disabled={session.history.length<=1||session.duel} onclick={undo}>Undo</button><button class="primary submit" onclick={submit}>Submit word</button><button class="secondary" disabled={session.mode==='trial'||session.duel||(session.mode==='pass'&&match?.style==='speed')} onclick={hint}>Hint</button></div>
- <div class="feedback" role="status">{feedback||'Select a letter to change.'}{#if rejectionReason}<button class="report-link rejection-report" onclick={()=>openWordReport(draft,rejectionReason,session.puzzle.rules)}>{rejectionReason===REPORT_REASONS[0]?'Report missing word':'Report classification'}</button>{:else if suggestedReportWord}<button class="report-link rejection-report" onclick={()=>openWordReport(suggestedReportWord,REPORT_REASONS[3],session.puzzle.rules)}>Report suggested word</button>{/if}</div>
- {#if settings.keyboard}<div class="keyboard" aria-label="On-screen keyboard">{#each keyRows as row,i}<div class="key-row">{#if i===2}<button class="key wide" onclick={()=>{draft=current;cursor=0;feedback='';}} aria-label="Reset letters">↺</button>{/if}{#each row.split('') as k}<button class="key" aria-label={k} onclick={()=>typeLetter(k)}>{k.toLowerCase()}</button>{/each}{#if i===2}<button class="key wide" onclick={backspace} aria-label="Backspace">⌫</button>{/if}</div>{/each}</div>{/if}
+ <div id="editor-help" class="sr-only">Use arrow keys to select a letter, type its replacement, and press Enter to submit. Backspace restores a letter. Escape resets the draft. Tab moves to other controls.</div>
+ <div class="sr-only" role="status" aria-atomic="true">{announcement}</div>
+ <div class="feedback"><span role="status" aria-atomic="true">{feedback||'Select a letter to change.'}</span>{#if rejectionReason}<button class="report-link rejection-report" onclick={()=>openWordReport(draft,rejectionReason,session.puzzle.rules)}>{rejectionReason===REPORT_REASONS[0]?'Report missing word':'Report classification'}</button>{:else if suggestedReportWord}<button class="report-link rejection-report" onclick={()=>openWordReport(suggestedReportWord,REPORT_REASONS[3],session.puzzle.rules)}>Report suggested word</button>{/if}</div>
+ {#if settings.keyboard}<div class="keyboard" role="group" aria-label="On-screen keyboard">{#each keyRows as row,i}<div class="key-row">{#if i===2}<button class="key wide" onclick={resetDraft} aria-label="Reset letters">↺</button>{/if}{#each row.split('') as k}<button class="key" aria-label={k} onclick={()=>typeLetter(k)}>{k.toLowerCase()}</button>{/each}{#if i===2}<button class="key wide" onclick={backspace} aria-label="Backspace">⌫</button>{/if}</div>{/each}</div>{/if}
  <div class="bottom-actions">{#if session.mode==='endless'}<button class="textbutton" onclick={skipEndless}>Skip puzzle</button>{:else if session.mode==='trial'}<button class="textbutton" onclick={skipTrial}>Skip (5s)</button>{/if}{#if session.mode!=='trial'}<button class="textbutton" onclick={giveUp}>{session.duel?'Concede':'Give up'}</button>{/if}</div>
- </section><aside class="history panel"><button class="history-toggle" onclick={()=>historyOpen=!historyOpen} aria-expanded={historyOpen}><span>Your route <small>{session.history.length} {session.history.length===1?'word':'words'}</small></span><span>{historyOpen?'−':'+'}</span></button>{#if historyOpen}<ol>{#each session.history as word,i}<li><span class="route-number">{i}</span><strong>{#each word.toLowerCase().split('') as letter,j}<span class:route-change={i>0&&word[j]!==session.history[i-1][j]}>{letter}</span>{/each}</strong></li>{/each}</ol>{/if}</aside></div>
+ </section><aside class="history panel"><button class="history-toggle" onclick={()=>historyOpen=!historyOpen} aria-expanded={historyOpen} aria-controls="route-history"><span>Your route <small>{session.history.length} {session.history.length===1?'word':'words'}</small></span><span>{historyOpen?'−':'+'}</span></button><ol id="route-history" hidden={!historyOpen}>{#each session.history as word,i}<li><span class="route-number">{i}</span><strong>{#each word.toLowerCase().split('') as letter,j}<span class:route-change={i>0&&word[j]!==session.history[i-1][j]}>{letter}</span>{/each}</strong></li>{/each}</ol></aside></div>
 {:else if screen==='results'&&result}
  <button class="back" onclick={menu}>← Home</button><section class="result-page"><p class="eyebrow">{result.puzzle.start.toLowerCase()} → {result.puzzle.target.toLowerCase()}</p><h1>{result.solved?rating(result.score):'Unsolved'}</h1><div class="stat-grid"><div><strong class="move-total">{result.moves}{#if result.hints}{' '}<small class="hint-adjustment">+ {result.hints}</small>{/if}</strong><span>{result.hints?'Moves + hints':'Moves'}</span></div><div><strong>{result.puzzle.reference+2}</strong><span>Goal</span></div>{#if result.mode==='endless'}<div><strong>{pointsForRecord(result)}</strong><span>Points</span></div>{/if}<div><strong>{timeText(result.seconds)}</strong><span>Time</span></div></div>
  {#if result.mode==='endless'}{#if result.series}<div class="series-summary"><h2>{result.series.partial?'Session (available results)':'Session'}</h2><div class="series-stats"><span><strong>{result.series.points}</strong> points</span><span><strong>{result.series.solved}</strong> solved</span><span><strong>{(result.series.points/Math.max(1,result.series.played)).toFixed(1)}</strong> avg/puzzle</span>{#if result.series.skips}<span><strong>{result.series.skips}</strong> skipped</span>{/if}</div></div>{/if}<button class="primary" onclick={advanceEndless}>Next puzzle →</button>{:else}<button class="primary" onclick={menu}>Back to home</button>{/if}
@@ -325,8 +359,9 @@ async function install(){if(installPrompt){await installPrompt.prompt();installP
  <button class="back" onclick={menu}>← Home</button><h1 class="page-title">Your stats</h1>
  <Stats {records} {today} dictionaryVersion={data.version} bind:active={statsTab} onReview={openReview} onArchive={date=>{archiveDate=date;navigate('archive');}}/>
 {:else if screen==='settings'}
- <button class="back" onclick={menu}>← Home</button><h1 class="page-title">Settings</h1><section class="panel config"><h2>Appearance</h2><label class="field">Theme <select value={settings.theme} onchange={e=>changeSetting('theme',e.target.value)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><label class="toggle">On-screen keyboard <input type="checkbox" checked={settings.keyboard} onchange={e=>changeSetting('keyboard',e.target.checked)}/></label><label class="toggle">Expand history in game <input type="checkbox" checked={settings.history} onchange={e=>changeSetting('history',e.target.checked)}/></label></section>
- <section class="panel config"><h2>Progress & backup</h2><p class="muted">Progress is saved on this device. Google Drive sync is planned; manual backup is available now.</p><button class="secondary" onclick={downloadBackup}>Export backup</button><label class="secondary file-button">Import backup<input type="file" accept=".json,application/json" onchange={restoreBackup}/></label><button class="secondary" onclick={install}>{installPrompt?'Install Worddrift':'Add to home screen'}</button><button class="textbutton danger" onclick={()=>ask('Delete all local progress and settings?',()=>{settings={theme:'system',keyboard:true,history:false,dictionaryRules:DEFAULT_RULES};records=[];session=null;trial=null;match=null;endlessResult=null;recent=[];dictionaryNotice='';persist();feedback='Local progress reset.';})}>Reset progress</button></section>
+ <button class="back" onclick={menu}>← Home</button><h1 class="page-title">Settings</h1><section class="panel config"><h2>Appearance</h2><label class="field">Theme <select value={settings.theme} onchange={e=>changeSetting('theme',e.target.value)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><label class="field">Text size <select value={settings.textSize} onchange={e=>changeSetting('textSize',e.target.value)}><option value="standard">Standard</option><option value="large">Large</option><option value="extra-large">Extra large</option></select></label><label class="toggle">High contrast <input type="checkbox" checked={settings.contrast} onchange={e=>changeSetting('contrast',e.target.checked)}/></label><label class="toggle">Reduce motion <input type="checkbox" checked={settings.reducedMotion} onchange={e=>changeSetting('reducedMotion',e.target.checked)}/></label><label class="toggle">On-screen keyboard <input type="checkbox" checked={settings.keyboard} onchange={e=>changeSetting('keyboard',e.target.checked)}/></label><label class="toggle">Expand history in game <input type="checkbox" checked={settings.history} onchange={e=>changeSetting('history',e.target.checked)}/></label></section>
+ <section class="panel config"><h2>Feedback</h2><label class="toggle">Sound effects <input type="checkbox" checked={settings.sound} disabled={!gameFeedback.supportsSound} onchange={e=>changeSetting('sound',e.target.checked)}/></label><label class="toggle">Vibration <input type="checkbox" checked={settings.haptics} disabled={!gameFeedback.supportsHaptics} onchange={e=>changeSetting('haptics',e.target.checked)}/></label>{#if !gameFeedback.supportsHaptics}<p class="muted">Vibration is not supported in this browser.</p>{/if}{#if !gameFeedback.supportsSound}<p class="muted">Sound effects are not supported in this browser.</p>{/if}</section>
+ <section class="panel config"><h2>Progress & backup</h2><p class="muted">Progress is saved on this device. Google Drive sync is planned; manual backup is available now.</p><button class="secondary" onclick={downloadBackup}>Export backup</button><label class="secondary file-button">Import backup<input type="file" accept=".json,application/json" onchange={restoreBackup}/></label><button class="secondary" onclick={install}>{installPrompt?'Install Worddrift':'Add to home screen'}</button><button class="textbutton danger" onclick={()=>ask('Delete all local progress and settings?',()=>{settings=defaultSettings();records=[];session=null;trial=null;match=null;endlessResult=null;recent=[];dictionaryNotice='';persist();feedback='Local progress reset.';})}>Reset progress</button></section>
  <section class="panel config"><h2>Dictionary</h2><p class="muted">{customWordCount.toLocaleString()} permitted words in custom games. Regional spellings, rare and scientific words remain included.</p>
  <label class="toggle">Slang & colloquial words <input type="checkbox" checked={!!(settings.dictionaryRules&CATEGORY.SLANG)} onchange={e=>changeDictionaryRule(CATEGORY.SLANG,e.target.checked)}/></label>
  <label class="toggle">Geographical names <input type="checkbox" checked={!!(settings.dictionaryRules&CATEGORY.GEO)} onchange={e=>changeDictionaryRule(CATEGORY.GEO,e.target.checked)}/></label>
@@ -346,18 +381,18 @@ async function install(){if(installPrompt){await installPrompt.prompt();installP
  {#if reportError}<p class="notice" role="alert">{reportError}</p>{/if}
  </section>
 {:else if screen==='how'}
- <button class="back" onclick={menu}>← Home</button><h1 class="page-title">How to play</h1><section class="panel how"><h2>One letter. One move.</h2><p>Change one letter at a time until you reach the target. Every new word must exist in the dictionary.</p><div class="example">{#each ['pear','bear','boar','boat'] as w,i}<div>{#each w.split('') as c,j}<span class:example-change={i>0&&c!==['pear','bear','boar','boat'][i-1][j]}>{c}</span>{/each}</div>{/each}</div><p>Invalid words do not cost a move. Undo puts you back one step without refunding the move. Hints affect your rating.</p><h2>Beat the goal</h2><p>Reach the target using fewer moves than the goal for a stronger rating. Hints count towards the rating. Daily puzzles show the rating alone; Endless, Time Trial and Score Match award points for completed puzzles.</p>{#each [-3,-2,-1,0,1,2,3] as s}<div class="list-row"><span>{rating(s)}</span><strong>{pointsForScore(s)} {pointsForScore(s)===1?'point':'points'}</strong></div>{/each}<div class="list-row"><span>Unsolved or skipped</span><strong>0 points</strong></div><button class="primary" onclick={()=>abandonCurrent(()=>begin(data.pools[0].find(p=>p.id==='v1-tutorial'),'practice'))}>Try the tutorial →</button></section>
+ <button class="back" onclick={menu}>← Home</button><h1 class="page-title">How to play</h1><section class="panel how"><h2>One letter. One move.</h2><p>Change one letter at a time until you reach the target. Every new word must exist in the dictionary.</p><div class="example">{#each ['pear','bear','boar','boat'] as w,i}<div>{#each w.split('') as c,j}<span class:example-change={i>0&&c!==['pear','bear','boar','boat'][i-1][j]}>{c}</span>{/each}</div>{/each}</div><p>Tap a letter or use the left and right arrow keys, then type its replacement. Press Enter to submit, Backspace to restore a letter, or Escape to reset the draft. Use Tab to reach other controls.</p><p>Invalid words do not cost a move. Undo puts you back one step without refunding the move. Hints affect your rating.</p><h2>Beat the goal</h2><p>Reach the target using fewer moves than the goal for a stronger rating. Hints count towards the rating. Daily puzzles show the rating alone; Endless, Time Trial and Score Match award points for completed puzzles.</p>{#each [-3,-2,-1,0,1,2,3] as s}<div class="list-row"><span>{rating(s)}</span><strong>{pointsForScore(s)} {pointsForScore(s)===1?'point':'points'}</strong></div>{/each}<div class="list-row"><span>Unsolved or skipped</span><strong>0 points</strong></div><button class="primary" onclick={()=>abandonCurrent(()=>begin(data.pools[0].find(p=>p.id==='v1-tutorial'),'practice'))}>Try the tutorial →</button></section>
 {/if}
 {#if feedback&&screen!=='game'}<div class="notice" role="status">{feedback}</div>{/if}
 {#if dictionaryNotice}<p class="notice" role="status">{dictionaryNotice}</p>{/if}
 {#if saveError}<p class="notice" role="alert">{saveError}</p>{/if}
 </main>
-{#if pending}<div class="modal-backdrop" role="presentation"><div class="modal" role="dialog" aria-modal="true" aria-label="Confirm action"><h2>Are you sure?</h2><p>{confirmText}</p><div class="button-row"><button class="secondary" onclick={()=>resolveConfirm(false)}>Cancel</button><button class="primary" onclick={()=>resolveConfirm(true)}>Confirm</button></div></div></div>{/if}
+{#if pending}<dialog class="modal" bind:this={confirmDialog} aria-labelledby="confirm-title" aria-describedby="confirm-description" oncancel={e=>{e.preventDefault();resolveConfirm(false);}}><h2 id="confirm-title">Are you sure?</h2><p id="confirm-description">{confirmText}</p><div class="button-row"><button class="secondary" onclick={()=>resolveConfirm(false)}>Cancel</button><button class="primary" onclick={()=>resolveConfirm(true)}>Confirm</button></div></dialog>{/if}
 
 {#if reportEditor}
  <dialog class="report-dialog" bind:this={reportDialog} onclose={reportDialogClosed} oncancel={e=>{if(reportBusy)e.preventDefault();}} aria-labelledby="report-title">
   {#if reportSaved}
-   <h2 id="report-title">Report saved</h2><p class="report-intro"><strong>{reportSaved.word}</strong> · {reportSaved.reason}</p>
+   <h2 id="report-title" tabindex="-1">Report saved</h2><p class="report-intro"><strong>{reportSaved.word}</strong> · {reportSaved.reason}</p>
    <p class="muted">{online?'Review and submit the pre-filled Google Form. Nothing has been sent yet.':'Saved offline. Open Saved reports in Settings when you reconnect.'}</p>
    <div class="report-dialog-actions">{#if online}<a class="primary" href={reportFormUrl(reportSaved)} target="_blank" rel="noopener noreferrer" onclick={()=>reportOpened=true}>Open Google Form ↗</a>{/if}
    {#if reportOpened}<button class="secondary" disabled={reportBusy} onclick={()=>removeWordReport(reportSaved.id,true)}>I've submitted it</button>{/if}<button class="secondary" disabled={reportBusy} onclick={closeWordReport}>Done</button></div>
