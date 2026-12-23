@@ -2,6 +2,7 @@
 import { onMount } from 'svelte';
 import { LEVELS, distance, friendlyRoute, makeLookup, validateMove, rating, score, pickPuzzle, dailyPuzzle, localDate, timeText, getDailyStreak, pointsForScore, pointsForRecord, emptySeries, addToSeries, restoreSeries, trialPoints, compareTrials, matchTotals, matchWinner, migratePuzzle, CATEGORY, DEFAULT_RULES, normalizeRules, wordAllowed, rulesLabel } from './engine.js';
 import { loadState,saveState } from './storage.js';
+import { mergeDefinitions } from './definitions.js';
 
 let data=null, defs=null, lookup={}, screen='menu', loading=true, error='', saveError='', dictionaryNotice='', offlineReady=false;
 let today=localDate(), now=Date.now(), settings={theme:'system',keyboard:true,history:false,dictionaryRules:DEFAULT_RULES}, records=[], session=null, match=null, trial=null, endlessResult=null;
@@ -46,8 +47,8 @@ onMount(()=>{
  let alive=true;
  (async()=>{try{
   const base=new URL(import.meta.env.BASE_URL,document.baseURI);
-  const [g,d,s]=await Promise.all([fetch(new URL('data/graph.json',base)).then(r=>{if(!r.ok)throw Error('Dictionary unavailable');return r.json();}),fetch(new URL('data/definitions.json',base)).then(r=>{if(!r.ok)throw Error('Definitions unavailable');return r.json();}),loadState()]);
-  if(!alive)return;if(g.version!==d.version)throw Error('Dictionary files are updating. Please try again.');data=g;defs=d;for(const [len,g] of Object.entries(data.graphs))lookup[len]=makeLookup(g);
+  const [g,d,wiki,s]=await Promise.all([fetch(new URL('data/graph.json',base)).then(r=>{if(!r.ok)throw Error('Dictionary unavailable');return r.json();}),fetch(new URL('data/definitions.json',base)).then(r=>{if(!r.ok)throw Error('Definitions unavailable');return r.json();}),fetch(new URL('data/wiktionary-definitions.json',base)).then(r=>{if(!r.ok)throw Error('Supplemental definitions unavailable');return r.json();}),loadState()]);
+  if(!alive)return;if(g.version!==d.version)throw Error('Dictionary files are updating. Please try again.');data=g;defs=mergeDefinitions(d,wiki);for(const [len,g] of Object.entries(data.graphs))lookup[len]=makeLookup(g);
   if(s)loadProgress(s);
   hydrateGame();loading=false;if(dictionaryNotice)persist();
   if(trial&&trial.deadline<=Date.now())finishTrial();
@@ -252,7 +253,7 @@ function trialGroups(){const groups=new Map();for(const r of records.filter(r=>r
  <div class="word-section"><span class="word-label">Target</span><div class="target-word" style="--n:{session.puzzle.length}">{session.puzzle.target.toLowerCase()}</div></div>
  <div class="drift-line" aria-hidden="true">↓</div>
  <div class="word-section"><span class="word-label">Current word</span><div class="word-editor" style="--n:{session.puzzle.length}" role="group" aria-label="Edit one letter">{#each draft.split('') as char,i}<button aria-label={'Letter '+(i+1)+': '+char} aria-pressed={cursor===i} class="letter" class:selected={cursor===i} class:changed={char!==current[i]} onclick={()=>selectTile(i)}>{char.toLowerCase()}</button>{/each}</div></div>
- <div class="definition">{#if draft!==current}<span class="accepted-label">{current.toLowerCase()} · </span>{/if}{#if definition}<span class="part">{definition.pos}</span><p>{definition.text}</p>{:else}<p>No offline definition available.</p>{/if}</div>
+ <div class="definition">{#if draft!==current}<span class="accepted-label">{current.toLowerCase()} · </span>{/if}{#if definition}<span class="part">{definition.pos}</span><p>{definition.text}</p>{#if definition.source==='wiktionary'}<a class="definition-source" href={'https://en.wiktionary.org/wiki/'+encodeURIComponent(current.toLowerCase())+'#English'} target="_blank" rel="noopener noreferrer">Wiktionary</a>{/if}{:else}<p>No offline definition available.</p>{/if}</div>
  <div class="game-meta"><span>{session.moves} {session.moves===1?'move':'moves'}{session.hints?' + '+session.hints+(session.hints===1?' hint':' hints'):''}</span><span>Goal <strong>{session.puzzle.reference+2}</strong></span>{#if trial}<span>{trial.solved} solved{trial.totalPoints===null?'':' · '+trial.totalPoints+' pts'}</span>{:else if session.mode==='endless'&&session.series?.played}<span>{session.series.points} pts</span>{/if}</div>
  <div class="game-actions"><button class="secondary" disabled={session.history.length<=1||session.duel} onclick={undo}>Undo</button><button class="primary submit" onclick={submit}>Submit word</button><button class="secondary" disabled={session.mode==='trial'||session.duel||(session.mode==='pass'&&match?.style==='speed')} onclick={hint}>Hint</button></div>
  <div class="feedback" role="status">{feedback||'Select a letter to change.'}</div>

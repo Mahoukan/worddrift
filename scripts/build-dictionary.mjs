@@ -6,7 +6,8 @@ import {curated} from './curated-words.mjs';
 import {isBlocked,isRomanNumeral,offensiveGloss,abbreviationGloss,slurGloss} from './word-policy.mjs';
 
 import {excludeReviewed,lexicalized,slangReviewed,vulgarReviewed,genericTechnical,clinicalReviewed,geoReviewed} from './reviewed-words.mjs';
-const VERSION='dictionary-6';
+import {reviewedDefinitions} from './definition-review.mjs';
+const VERSION='dictionary-7';
 const frequencyRank=new Map(frequencyWords.map((w,i)=>[w.toLowerCase(),i+1]));
 const familiarityOverrides=new Map(curated.filter(x=>Number.isInteger(x[3])).map(x=>[x[0],x[3]]));
 const dir=path.resolve('node_modules/wordnet-db/dict');
@@ -220,12 +221,53 @@ for(const [word,geo] of geoNames){
 }
 
 
+// Definition-only pass: do not admit new words or change categories, graph
+// edges, familiarity bands or previously published goals. Imported glosses
+// are offered only for accepted spelling entries that had no definition.
+const previousUndefined=new Set([...lex].filter(([,v])=>!v.defs.length).map(([w])=>w));
+const supplemented=new Map(), reviewedDefinitionWords=new Set();
+for(const [word,pos,text] of reviewedDefinitions){
+ const item=lex.get(word);
+ if(!item||item.defs.length||item.category&(CATEGORY.GEO|CATEGORY.VULGAR))continue;
+ addDef(word,{pos,text,slang:!!(item.category&CATEGORY.SLANG)},'definition-review');
+ reviewedDefinitionWords.add(word);
+}
+const wiki=JSON.parse(fs.readFileSync('.dictionary-cache/wiktionary-glosses.json','utf8'));
+const referencePattern=/^(?:(?:the )?(?:plural|singular|simple past tense(?: and past participle)?|past tense(?: and past participle)?|past participle|present participle|third-person singular(?: simple present indicative)?(?: form)?|comparative(?: form)?|superlative(?: form)?|alternative (?:form|spelling)|obsolete (?:form|spelling)|archaic (?:form|spelling)|synonym) of)\s+([a-z]+)\b/i;
+function usableWiki(w,d,item){
+ const text=d.text,body=text.replace(/^(?:\([^()]*\)\s*)+/,'');
+ if(offensiveGloss(text)||offensiveGloss(body)||slurGloss(text)||abbreviationGloss(body))return false;
+ if(d.slang&&!(item.category&CATEGORY.SLANG))return false;
+ const reference=body.match(referencePattern);
+ if(reference){
+  const root=reference[1];
+  if(root===w||root!==root.toLowerCase()||isBlocked(root)||excludeReviewed.has(root)||flaggedSlur.has(root)||flaggedOffensive.has(root))return false;
+  // Do not make a form of an unknown or unsuitable word look verified.
+  const base=lex.get(root);
+  if(!base||base.category&(CATEGORY.VULGAR|CATEGORY.GEO)||base.category&CATEGORY.SLANG&&!(item.category&CATEGORY.SLANG))return false;
+  if(!base.defs.length&&!wiki[root]?.some(s=>!s.slang&&!referencePattern.test(s.text.replace(/^(?:\([^()]*\)\s*)+/,''))&&!offensiveGloss(s.text)&&!slurGloss(s.text)&&!abbreviationGloss(s.text)))return false;
+ }
+ return true;
+}
+for(const [word,item] of lex){
+ if(item.defs.length||item.category&(CATEGORY.GEO|CATEGORY.VULGAR))continue;
+ const candidates=(wiki[word]||[]).filter(d=>usableWiki(word,d,item));
+ // Prefer a real explanatory sense, then synonyms and inflection references.
+ // Preserve sense order within each class and never promote the familiarity.
+ const quality=d=>Number(d.slang)*4+Number(referencePattern.test(d.text.replace(/^(?:\([^()]*\)\s*)+/,'')))*2+Number(!/\s/.test(d.text.replace(/^(?:\([^()]*\)\s*)+/,'')));
+ candidates.sort((a,b)=>quality(a)-quality(b));
+ if(!candidates.length)continue;
+ const defs=candidates.slice(0,3).map(({slang,...d})=>({...d,...(slang?{slang:true}:{}),source:'wiktionary'}));
+ supplemented.set(word,defs);
+ for(const d of defs)addDef(word,d,'wiktionary');
+}
+
 // Written-corpus rank is a familiarity signal, never an acceptance criterion.
 // SCOWL tiers and WordNet sense-tag counts provide additional evidence; a small
 // curated override list handles familiar everyday words and regional variants.
 function familiarity(word,item){
  if(item.category&(CATEGORY.VULGAR|CATEGORY.GEO))return 4;
- if(!item.defs.length)return 4;
+ if(!item.defs.length||previousUndefined.has(word))return 4;
  if(familiarityOverrides.has(word))return familiarityOverrides.get(word);
  const tier=item.tier,rank=frequencyRank.get(word)??Infinity,tags=item.rank;
  if(tier<=20&&(rank<=18000||tags>=12))return 0;
@@ -235,7 +277,7 @@ function familiarity(word,item){
  return 4;
 }
 
-const graphs={},definitions={},pools=[[],[],[],[],[]],report=[];
+const graphs={},definitions={},supplement={},pools=[[],[],[],[],[]],report=[];
 const random=rng(seedFrom('worddrift-'+VERSION));
 const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;};
 
@@ -245,7 +287,7 @@ for(let length=3;length<=8;length++){
  const words=entries.map(([w])=>w.toUpperCase()),bands=entries.map(([w,v])=>familiarity(w,v)),ranks=entries.map(([w])=>frequencyRank.get(w)??100000),defined=entries.map(([,v])=>v.defs.length>0),edges=buildGraph(words);
  // Prefer familiarity over rank; ties retain deterministic alphabetic order.
  for(const list of edges)list.sort((a,b)=>bands[a]-bands[b]||ranks[a]-ranks[b]||a-b);
- graphs[length]={words,edges,familiarity:bands,categories,defined:defined.map(Number)};definitions[length]=entries.map(([,v])=>v.defs.slice(0,5).map(({freq,number,slang,...def})=>slang?{...def,slang:true}:def));
+ graphs[length]={words,edges,familiarity:bands,categories,defined:defined.map(Number)};definitions[length]=entries.map(([,v])=>v.defs.filter(d=>d.source!=='wiktionary').slice(0,5).map(({freq,number,slang,...def})=>slang?{...def,slang:true}:def));supplement[length]=Object.fromEntries(entries.flatMap(([w],i)=>supplemented.has(w)?[[i,supplemented.get(w)]]:[]));
  const seen=new Set();let components=0,largest=0;for(let i=0;i<words.length;i++)if(defaultAllowed(i)&&!seen.has(i)){components++;let q=[i];seen.add(i);for(let h=0;h<q.length;h++)for(const n of edges[q[h]])if(defaultAllowed(n)&&!seen.has(n)){seen.add(n);q.push(n);}largest=Math.max(largest,q.length);}
  report.push({length,words:words.filter((_,i)=>defaultAllowed(i)).length,totalWords:words.length,defined:entries.filter(([,v],i)=>defaultAllowed(i)&&v.defs.length).length,categories:{slang:categories.filter(c=>c===CATEGORY.SLANG).length,vulgar:categories.filter(c=>c===CATEGORY.VULGAR).length,geographical:categories.filter(c=>c===CATEGORY.GEO).length},edges:edges.reduce((s,v,i)=>s+(defaultAllowed(i)?v.filter(defaultAllowed).length:0),0)/2,components,largestComponent:largest,familiarityBands:[0,1,2,3,4].map(b=>bands.filter((x,i)=>defaultAllowed(i)&&x===b).length),commonMissingDefinitions:entries.filter(([w,v],i)=>defaultAllowed(i)&&v.tier<=35&&(frequencyRank.get(w)??Infinity)<=35000&&!v.defs.length).length});
  for(let level=0;level<5;level++){
@@ -263,7 +305,7 @@ for(let length=3;length<=8;length++){
    for(const b of targets.slice(0,Math.min(4,5-(usage.get(a)||0)))){
     const key=[words[a],words[b]].sort().join(':');if(used.has(key))continue;used.add(key);
     usage.set(a,(usage.get(a)||0)+1);usage.set(b,(usage.get(b)||0)+1);
-    pools[level].push({id:'v6-'+level+'-'+words[a]+'-'+words[b],start:words[a],target:words[b],difficulty:level,length,reference:ref[b],optimal:all[b],dictionary:VERSION,rules:DEFAULT_RULES});
+    pools[level].push({id:'v7-'+level+'-'+words[a]+'-'+words[b],start:words[a],target:words[b],difficulty:level,length,reference:ref[b],optimal:all[b],dictionary:VERSION,rules:DEFAULT_RULES});
     if(++added>=160)break;
    }
    if(added>=160)break;
@@ -297,14 +339,15 @@ for(let d=start;d<=endDate;d.setUTCDate(d.getUTCDate()+1)){
   }
   const [lo,hi]=TYPICAL_LENGTHS[level];const pool=items.filter(p=>p.length>=lo&&p.length<=hi);
   const list=pool.length?pool:items;if(!list.length)throw Error('No puzzles for level '+level);
-  return list[Math.floor(rng(seedFrom('daily-v6:'+key+':'+level))()*list.length)].id;
+  return list[Math.floor(rng(seedFrom('daily-v7:'+key+':'+level))()*list.length)].id;
  });
 }
 if(replaced){fs.writeFileSync('.dictionary-cache/failed-graph.json',JSON.stringify({version:VERSION,graphs}));throw Error('Published daily assignments require review: '+replaced);}
 fs.writeFileSync('.dictionary-cache/review-report.json',JSON.stringify({excludedReview:[...excludeReviewed].sort(),sourceSuspects:[...suspect].filter(w=>isWord(w)&&!lex.has(w)),taggedSlurs:[...flaggedSlur].filter(w=>isWord(w)&&!lex.has(w)),taggedUsage:[...flaggedUsage].filter(w=>isWord(w)&&!lex.has(w)),missingDefinitions:[...lex].filter(([w,v])=>!v.defs.length&&!(v.category&~DEFAULT_RULES)).sort((a,b)=>(frequencyRank.get(a[0])??Infinity)-(frequencyRank.get(b[0])??Infinity)).map(([w,v])=>({word:w,sources:[...v.sources]}))},null,2));
 fs.writeFileSync(path.join(out,'graph.json'),JSON.stringify({version:VERSION,graphs,pools,daily,dailyArchive}));
 fs.writeFileSync(path.join(out,'definitions.json'),JSON.stringify({...definitions,version:VERSION}));
-fs.writeFileSync(path.join(out,'report.json'),JSON.stringify({version:VERSION,report,pools:pools.map(p=>p.length),archive:{preserved,replaced,shortestLonger},quality:pools.map((p,level)=>({level,referenceRange:RANGES[level],minOptimal:MIN_OPTIMAL[level],referenceBand:REFERENCE_BANDS[level],endpointBand:ENDPOINT_BANDS[level],byLength:Object.fromEntries([3,4,5,6,7,8].map(n=>[n,p.filter(x=>x.length===n).length])),shortcuts:p.filter(x=>x.reference>x.optimal).length})),notes:'English Speller Database (2026) and Open English WordNet 2025 supplement SCOWL and Princeton WordNet 3.1, spelling-attested WordNet 3.0 exception inflections and reviewed contemporary/function words. Norvig corpus ranks plus spelling tiers and sense tags estimate familiarity; these do not determine valid moves. New puzzle benchmarks require defined, familiarity-appropriate paths and bounded shortcuts. Content filtering and definition coverage remain incomplete.'},null,2));
+fs.writeFileSync(path.join(out,'wiktionary-definitions.json'),JSON.stringify({...supplement,version:VERSION,license:'CC BY-SA 4.0',attribution:'English Wiktionary contributors; see WIKTIONARY-LICENSE.txt'}));
+fs.writeFileSync(path.join(out,'report.json'),JSON.stringify({version:VERSION,report,definitionReview:{reviewed:reviewedDefinitionWords.size,wiktionary:supplemented.size,defaultAdded:[...previousUndefined].filter(w=>lex.get(w)?.defs.length&&!(lex.get(w).category&~DEFAULT_RULES)).length,remaining:[...lex].filter(([,v])=>!v.defs.length&&!(v.category&~DEFAULT_RULES)).length},pools:pools.map(p=>p.length),archive:{preserved,replaced,shortestLonger},quality:pools.map((p,level)=>({level,referenceRange:RANGES[level],minOptimal:MIN_OPTIMAL[level],referenceBand:REFERENCE_BANDS[level],endpointBand:ENDPOINT_BANDS[level],byLength:Object.fromEntries([3,4,5,6,7,8].map(n=>[n,p.filter(x=>x.length===n).length])),shortcuts:p.filter(x=>x.reference>x.optimal).length})),notes:'English Speller Database (2026) and Open English WordNet 2025 supplement SCOWL and Princeton WordNet 3.1, spelling-attested WordNet 3.0 exception inflections and reviewed contemporary/function words. Norvig corpus ranks plus spelling tiers and sense tags estimate familiarity; these do not determine valid moves. New puzzle benchmarks require defined, familiarity-appropriate paths and bounded shortcuts. Content filtering and definition coverage remain incomplete.'},null,2));
 const header=read('data.noun').split(/\r?\n/).filter(l=>/^  \d+ /.test(l)).slice(0,29).map(l=>l.replace(/^\s*\d+ /,'')).join('\n');
 fs.writeFileSync(path.join(out,'WORDNET-LICENSE.txt'),header+'\n');
 fs.copyFileSync(path.join(scowlDir,'Copyright'),path.join(out,'SCOWL-LICENSE.txt'));
@@ -315,4 +358,6 @@ fs.copyFileSync('.dictionary-cache/wordlist-7e99eda/Copyright',path.join(out,'ES
 const oewnHeader=readModern('data.noun').split(/\r?\n/).filter(l=>/^\s+\d+ /.test(l)).map(l=>l.replace(/^\s*\d+ /,'')).join('\n');
 fs.writeFileSync(path.join(out,'OEWN-LICENSE.txt'),oewnHeader+'\nOpen English WordNet 2025: https://github.com/globalwordnet/english-wordnet/releases/tag/2025-edition\nCC BY 4.0: https://creativecommons.org/licenses/by/4.0/\n');
 fs.writeFileSync(path.join(out,'DICTIONARY-SOURCES.txt'),'English Speller Database (ESDB), Kevin Atkinson and contributors, February 2026, revision 7e99eda (https://github.com/en-wl/wordlist), see ESDB-LICENSE.txt. Filtered spelling and inflection data.\nOpen English WordNet 2025, Open English WordNet team, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), https://github.com/globalwordnet/english-wordnet/releases/tag/2025-edition; derived from Princeton WordNet. Filtered single-word entries and selected glosses and morphology; see OEWN-LICENSE.txt.\nWordNet 3.1, Princeton University, see WORDNET-LICENSE.txt.\nSCOWL (Kevin Atkinson and contributors), via wordlist-english 1.2.1, see SCOWL-LICENSE.txt.\nEnglish exclusion list: leo-profanity (MIT), drawing on the List of Dirty, Naughty, Obscene and Otherwise Bad Words by Shutterstock and contributors, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words. Used at build time to exclude words, with original supplemental exclusions and inflection checks. See PROFANITY-FILTER-LICENSE.txt.\nWordNet 3.0 morphology exception lists, Princeton University, via wndb-with-exceptions 3.0.2 (vendored exception files only); see WORDNET-3.0-EXCEPTIONS-LICENSE.txt.\nFamiliarity: Peter Norvig, English Letter Frequency Counts: Mayzner Revisited (https://norvig.com/mayzner.html), based on Google Books Ngram (https://books.google.com/ngrams), rankings via norvig-frequencies 0.0.0 (https://github.com/colinscape/norvig-frequencies). See NORVIG-FREQUENCY-LICENSE.txt. Only derived familiarity bands are shipped; corpus entries never establish lexical validity.\nOriginal curated definitions and familiarity overrides by Worddrift.\n');
+fs.writeFileSync(path.join(out,'WIKTIONARY-LICENSE.txt'),'Supplemental glosses in wiktionary-definitions.json are adapted from English Wiktionary contributors, via the 2023 open-dictionary extraction (https://github.com/mhollingshead/open-dictionary/tree/8c59b17fd91d744aeecc8c3b59b57a3d5353dbe6). Licensed CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/. Original entries and contributor histories are available at https://en.wiktionary.org/wiki/<word> and their History tabs; the game links to each entry. Changes: selected English lexical senses, normalized whitespace and entities, omitted examples and incompatible senses, and mapped entries to accepted Worddrift words. This separate glossary is not a license change to the game source code or other dictionary sources.\n');
+fs.appendFileSync(path.join(out,'DICTIONARY-SOURCES.txt'),'Additional English Wiktionary glosses (CC BY-SA 4.0), separately distributed in wiktionary-definitions.json; see WIKTIONARY-LICENSE.txt. Used only to fill missing definitions of accepted words.\n');
 console.log('Dictionary:',report,'Candidate counts:',pools.map(p=>p.length),'Legacy dates:',{preserved,replaced});

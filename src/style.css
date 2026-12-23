@@ -192,6 +192,7 @@ nav button:hover,.textbutton:hover,.back:hover { color: var(--ink); text-decorat
   font-size: 16px;
 }
 .definition .part { color: var(--muted); font-family: var(--serif); font-size: 16px; font-style: italic; }
+.definition-source { color: var(--muted); font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
 .definition .accepted-label { color: var(--muted); font-size: 14px; }
 .definition p { margin: 4px 0 0; color: var(--ink); line-height: 1.38; overflow-wrap: anywhere; }
 .game-meta {

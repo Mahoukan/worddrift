@@ -1,4 +1,6 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
+import {mergeDefinitions} from '../src/definitions.js';
+const readDefinitions=()=>mergeDefinitions(JSON.parse(fs.readFileSync('public/data/definitions.json')),JSON.parse(fs.readFileSync('public/data/wiktionary-definitions.json')));
 import {buildGraph,bfs,route,distance,validateMove,makeLookup,rating,score,dailyPuzzle,getDailyStreak,CATEGORY,DEFAULT_RULES,ALL_RULES,wordAllowed} from '../src/engine.js';
 test('one-letter neighbors are symmetric, BFS returns the shortest route',()=>{const words=['PEAR','BEAR','BOAR','BOAT','BOLT','CATS'];const edges=buildGraph(words);assert.deepEqual(edges[0],[1]);assert.deepEqual(route(edges,0,3),[0,1,2,3]);assert.equal(bfs(edges,0).dist[5],-1);for(let a=0;a<edges.length;a++)for(const b of edges[a]){assert.equal(distance(words[a],words[b]),1);assert.ok(edges[b].includes(a));}});
 test('ordinary repeats allowed, duel repeats rejected and invalid words rejected',()=>{const g={words:['PEAR','BEAR']},l=makeLookup(g);assert.equal(validateMove(g,l,'BEAR','PEAR',['PEAR']), '');assert.ok(validateMove(g,l,'BEAR','PEAR',['PEAR'],true));assert.ok(validateMove(g,l,'PEAR','BOAT'));assert.ok(validateMove(g,l,'PEAR','XE AR'));});
@@ -42,7 +44,7 @@ test('multi-round match points, speed and alternating duel results aggregate by 
 import {isBlocked,isRomanNumeral} from '../scripts/word-policy.mjs';
 import {migratePuzzle,pickPuzzle,TYPICAL_LENGTHS} from '../src/engine.js';
 test('expanded dictionary contains ordinary inflections and regional forms with safe hints',()=>{
- const d=JSON.parse(fs.readFileSync('public/data/graph.json')),defs=JSON.parse(fs.readFileSync('public/data/definitions.json'));
+ const d=JSON.parse(fs.readFileSync('public/data/graph.json')),defs=readDefinitions();
  assert.equal(d.version,defs.version);
  const all=Object.values(d.graphs).flatMap(g=>g.words.filter((_,i)=>wordAllowed(g,i,DEFAULT_RULES)));
  assert.ok(all.length>62000);
@@ -74,7 +76,7 @@ test('shortest-route tie breaking considers the familiarity of the full path',()
  assert.equal(friendlyRoute(graph,0,5,i=>i!==1&&i!==3),null);
 });
 test('word quality: frequent missing words, contemporary words, neutral filter corrections and inflections',()=>{
- const d=JSON.parse(fs.readFileSync('public/data/graph.json')),defs=JSON.parse(fs.readFileSync('public/data/definitions.json'));
+ const d=JSON.parse(fs.readFileSync('public/data/graph.json')),defs=readDefinitions();
  for(const w of ['BUTTER','BUTTERS','BUTTERED','MONGER','MONGERS','SPICE','SPICES','SPICED','BULL','QUEEN','FAIRY','EPOCHS','STOMACHS','FLED','LED','WENT','HAS','YOU','SELFIE','SELFIES','EMOJI','HASHTAG','TEXTED','TEXTING','VLOG','VLOGS','EBOOK','EBOOKS','LASER','GENOMIC','PHONON','ASPIRIN','LACTASE','CORTISOL','DOPAMINE','OXYTOCIN','DIGOXIN','WARFARIN','SEX','PENIS','VAGINA','RECTUM','ANUS','NIPPLE','VULVA','CLITORIS']){
   const g=d.graphs[w.length],i=g.words.indexOf(w);assert.ok(i>=0,w);assert.ok(defs[w.length][i].length,w);
  }
@@ -84,7 +86,7 @@ test('word quality: frequent missing words, contemporary words, neutral filter c
  assert.ok(report.report.reduce((s,r)=>s+r.commonMissingDefinitions,0)<=25);
 });
 test('all new puzzle benchmarks are independently verified in their defined familiarity graph',()=>{
- const d=JSON.parse(fs.readFileSync('public/data/graph.json')),defs=JSON.parse(fs.readFileSync('public/data/definitions.json'));
+ const d=JSON.parse(fs.readFileSync('public/data/graph.json')),defs=readDefinitions();
  const lookups=Object.fromEntries(Object.entries(d.graphs).map(([n,g])=>[n,makeLookup(g)]));
  for(let level=0;level<5;level++){
   const [min,max]=RANGES[level], [lo,hi]=TYPICAL_LENGTHS[level], pool=d.pools[level];
@@ -151,4 +153,23 @@ test('category flags apply to validation, hints, reachable routes, and resumed g
   const p=pickPuzzle(d,level,'auto',[],Math.random,rules);assert.ok(p,'custom puzzle '+rules+' '+level);assert.equal(p.rules,rules);
   const g=d.graphs[p.length],l=makeLookup(g);assert.equal(bfs(g.edges,l.get(p.start),i=>wordAllowed(g,i,rules)).dist[l.get(p.target)],p.optimal);
  }
+});
+
+test('supplement fills gaps without overwriting definitions or promoting unreviewed words',()=>{
+ const data=JSON.parse(fs.readFileSync('public/data/graph.json')),base=JSON.parse(fs.readFileSync('public/data/definitions.json')),supplement=JSON.parse(fs.readFileSync('public/data/wiktionary-definitions.json'));
+ const merged=readDefinitions();
+ let count=0;
+ for(let length=3;length<=8;length++)for(const [id,list] of Object.entries(supplement[length])){
+  assert.equal(base[length][id].length,0);assert.equal(data.graphs[length].defined[id],1);
+  assert.equal(data.graphs[length].familiarity[id],4);assert.deepEqual(merged[length][id],list);
+  assert.ok(list.every(d=>d.source==='wiktionary'&&d.text&&(!d.slang||data.graphs[length].categories[id]&CATEGORY.SLANG)));
+  count++;
+ }
+ assert.ok(count>7000,count);
+ for(const w of ['TOOLBAR','PURSUANT','SANS','NUCLEIC','THINE','WHEREOF','PRETERM','GENOA','GENDERED']){
+  const id=data.graphs[w.length].words.indexOf(w);assert.ok(id>=0,w);assert.ok(merged[w.length][id].length,w);
+ }
+ assert.throws(()=>mergeDefinitions(base,{...supplement,version:'other'}),/updating/);
+ const report=JSON.parse(fs.readFileSync('public/data/report.json'));
+ assert.ok(report.report.reduce((n,r)=>n+r.defined,0)>61000);
 });
