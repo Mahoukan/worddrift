@@ -42,8 +42,8 @@ Edges represent exactly one letter changed; wildcard buckets create adjacency li
 
 - Further dictionary curation, full category classification, additional lexical sources, and further review of existing category classifications and undefined rare words.
 - Player-test difficulty calibration and continue correcting ambiguous or missing definitions.
-- Optional Google Drive backup, using Google Identity Services and private app-data files; no dedicated server.
-- Device/browser QA, real-device performance checks, and final accessibility checks.
+- Public release preparation: privacy information, Google OAuth publishing configuration, deployment/version policy, and a small player feedback round.
+- Manual real-device and cross-browser testing (including Safari/iOS and Firefox); automated Chromium coverage is described below.
 
 This is an early playable release, not a complete production implementation of the development brief.
 
@@ -53,7 +53,7 @@ Report an accepted word beneath its definition, a rejected word or suggested hin
 
 ### Local statistics
 
-Statistics are derived from unique saved individual attempts, official daily results, complete Endless series totals, Time Trial summaries (grouped by exact settings and dictionary version), and completed local match summaries. Match player names serve as local identities; Duel outcomes are shown separately. Old records remain eligible for aggregate stats and daily streaks: the newest 2,000 records retain detailed route histories, while earlier records keep their score/date/puzzle/summary metadata. Earlier releases may have already discarded some records; no missing history is fabricated. New sessions, series, trials and matches carry stable local IDs to prepare for eventual backup merges.
+Statistics are derived from unique saved individual attempts, official daily results, complete Endless series totals, Time Trial summaries (grouped by exact settings and dictionary version), and completed local match summaries. Match player names serve as local identities; Duel outcomes are shown separately. Old records remain eligible for aggregate stats and daily streaks: the newest 2,000 records retain detailed route histories, while earlier records keep their score/date/puzzle/summary metadata. Earlier releases may have already discarded some records; no missing history is fabricated. New sessions, series, trials and matches carry stable local IDs used by backup merges. Interrupted competitive trials retain solved puzzle records, but do not rank on the local leaderboard. Ending an unfinished match keeps any completed individual attempt without recording the match as completed.
 
 ### Accessibility and feedback
 
@@ -61,7 +61,7 @@ The default look is unchanged. Settings offer System, Light, Black (neutral OLED
 
 Keyboard users can Tab to the selected letter, use Left/Right or Home/End to select a position, type a replacement, press Enter to submit, Backspace/Delete to restore, or Escape to reset the draft. Tab moves to the other game controls, and Enter/Space activate focused buttons normally outside the editor. Confirmation dialogs use native modal focus containment and Escape cancellation. Page navigation moves focus to the new heading or game editor; live messages announce accepted moves and validation feedback. Text and non-colour cues remain visible without sound or vibration. This is an accessibility improvement, not a claim of complete WCAG conformance or testing with every assistive technology.
 
-Official daily attempts warn explicitly before giving up or starting another puzzle: the official result remains Attempted and cannot earn a streak; later retries are practice. Cancelling the warning preserves the active attempt.
+Official daily attempts warn explicitly before giving up or starting another puzzle: the official result remains Attempted and cannot earn a streak; later retries and archive attempts display Practice. Cancelling the warning preserves the active attempt. Fixed, Progressive and Mixed Endless modes respect an explicit word length; Progressive stops at the highest supported difficulty for that length rather than changing the length automatically.
 
 
 ### Google Drive backup
@@ -72,7 +72,7 @@ Cloud backup is opt-in. The Google library loads only when a user elects to conn
 
 Each browser/backup branch has a private app-data file. Before upload, list current files and compare the stored account and file revision. A different account, changed/missing previous file, or newer backup elsewhere requires an explicit review. Keep local creates a separate file, and restore or merge also starts a new branch, preserving the existing cloud files. Existing backup files are retained, not automatically deleted. Merging deduplicates completed attempts by stable ID, retains richer compatible routes where available, keeps this device's settings and unfinished session, and keeps the local official daily result when two distinct official attempts conflict (the incoming attempt remains practice, not streak-eligible). Replacing local progress requires confirmation, and imported/reset local progress pauses cloud writes until reviewed. An interrupted or rejected cloud request never deletes local state. The last successful time is updated only after Drive confirms. Disconnect drops in-memory authorization and stops backup on this device, leaving files in Drive; permissions can be revoked in Google Account settings.
 
-This is backup with explicit cross-device reconciliation, not continuous multi-device sync. Multiple simultaneous tabs still use last-writer-wins local state; Drive list/revision checks are not atomic across concurrent writers sharing the same branch. Test OAuth with an allowed real Google account before public release; CI uses mocked Google endpoints rather than real credentials.
+This is backup with explicit cross-device reconciliation, not continuous multi-device sync. Multiple simultaneous tabs still use last-writer-wins local state; Drive list/revision checks are not atomic across concurrent writers sharing the same branch. A real Google account connection has been confirmed during private testing; CI uses mocked Google endpoints rather than real credentials. Public OAuth publishing and review still need completing if required.
 
 ### Performance, offline caching and local recovery
 
@@ -81,3 +81,7 @@ The production build publishes a content-addressed graph and separate, source-at
 The service worker prepares the complete offline dictionary without blocking the menu. Immutable packs are reused across app updates, and the previous dictionary generation is temporarily retained for still-open older tabs. Offline availability is confirmed against the actual cache contents. Cache eviction can require reconnecting. First-time full offline downloads are still approximately the same size as before; the improvement is in critical startup data and avoiding repeat downloads on unchanged releases.
 
 Progress uses the same logical backup schema as previous releases. A revisioned IndexedDB header and history slot commit atomically; the large history is written only when records change. A localStorage checkpoint plus a small synchronous journal provides fallback recovery, including on tab closure. Loading compares revisions from both stores, choosing the freshest valid snapshot; old unversioned saves retain the prior IndexedDB-first precedence. Rapid changes coalesce into one in-flight and one latest pending database write. Storage failures in both backends are reported. Existing record retention (all metadata, recent 2,000 detailed routes) and the independent word-report queue are unchanged. Simultaneous tabs are still last-writer-wins, not a multi-device merge system; exported backups remain compatible.
+
+### Release acceptance tests
+
+`npm test` includes dictionary integrity, scoring, backup/storage/recovery and all 272 supported fixed difficulty/length/dictionary-rule combinations, as well as mixed/progressive length constraints. The deployment workflow builds the production app, runs the unit suite, then uses Chromium with Playwright to run `tests/browser_smoke.py` and `tests/release_modes.py`. Both browser suites must pass before GitHub Pages deploys. The release suite independently computes legal routes against the bundled dictionary and submits them through the actual game UI: official Daily and archive practice, hint/undo costs, midnight rollover, local backup round trip and invalid-file rejection, offline Endless progression/skips and reload, Time Trial skip penalty/deadline/expiry/interruption, Score Match rotating turns and privacy handover, Speed Race timing, and Duel repeat restrictions and winner. Existing smoke coverage includes compact mobile, landscape and desktop layouts, larger text and colour themes, keyboard navigation, dictionary packs, local recovery, and mocked Google backup/merge/restore. Real Safari/iOS and Firefox, assistive technologies and additional player testing remain manual release checks; emulated dimensions are not proof of compatibility with every device.

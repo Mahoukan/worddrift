@@ -5,6 +5,8 @@ import { loadState,saveState,loadWordReports,saveWordReports } from './storage.j
 import { createDefinitionLoader } from './definitions.js';
 import { createDriveAPI, authorizeGoogle, prepareGoogle, googleReady } from './drive-api.js';
 import { createCloudBackup } from './cloud-backup.js';
+import { decodeBackup } from './backup-data.js';
+import { availableLengths, pickModePuzzle, trialSummary } from './mode-flow.js';
 import { GRAPH_PATH } from './generated-dictionary.js';
 import Stats from './Stats.svelte';
 import ThemeEditor from './ThemeEditor.svelte';
@@ -20,7 +22,7 @@ const schemeQuery=matchMedia('(prefers-color-scheme: dark)');
 let systemDark=schemeQuery.matches;
 let today=localDate(), now=Date.now(), settings=defaultSettings(), records=[], session=null, match=null, trial=null, endlessResult=null;
 let selected=0, chosenLength='auto', endlessStyle='fixed', duration=120, matchStyle='score', matchRounds=3, player1='Player 1',player2='Player 2';
-let current='',draft='',cursor=0,feedback='',historyOpen=false,result=null,review=null, archiveDate=today, setupMode='endless', pending=null,confirmText='';
+let current='',draft='',cursor=0,feedback='',historyOpen=false,result=null,review=null,reviewOrigin='stats', archiveDate=today, setupMode='endless', pending=null,confirmText='';
 let recent=[], installPrompt=null,statsTab='overview';
 let mainContent,confirmDialog,editor,announcement='';
 let wordReports=[],reportEditor=null,reportDialog,reportSaved=null,reportBusy=false,reportError='',reportOpened=false,online=navigator.onLine;
@@ -87,7 +89,7 @@ function applyAppearance(s,dark){
  for(const [name,value] of Object.entries(palette))root.style.setProperty('--'+name,value);
  document.querySelector('meta[name=theme-color]')?.setAttribute('content',palette.bg);
 }
-$: lengths=data?[...new Set(data.pools[selected]?.map(p=>p.length)||[])].sort((a,b)=>a-b):[];
+$: lengths=data?availableLengths(data,selected,setupMode==='endless'?endlessStyle:'fixed'):[];
 $: if(chosenLength!=='auto'&&lengths.length&&!lengths.includes(Number(chosenLength)))chosenLength='auto';
 function snapshot(){return {settings,records,session,match,trial,recent,endlessResult};}
 function loadProgress(s){
@@ -172,25 +174,27 @@ function abandonCurrent(action){
  if(!session&&!trial&&!match&&!endlessResult){action();return;}
  ask(session?.mode==='daily'&&session.official?'Starting a new puzzle will end your only official attempt for this daily puzzle. It will be marked Attempted and will not count towards your streak. You can replay it as practice, but the official result cannot be changed.':'End the current session and start a new one? Your completed results stay saved.',()=>{
   if(session?.mode==='daily'&&session.official)record(false,'abandoned');
-  if(trial)finishTrial(false);
+  if(trial)finishTrial(false,Date.now()<trial.deadline);
+  // An unfinished match is not ranked as complete, but a player's already
+  // completed attempt can be retained once its privacy handover is ended.
+  if(match?.results?.length)records=retainRecords([...match.results,...records]);
   session=null;match=null;trial=null;endlessResult=null;persist();action();
  });
 }
 function startDaily(level,date=today){
  if(session?.mode==='daily'&&session.date===date&&session.puzzle.difficulty===level){resume();return;}
  const p=dailyPuzzle(data,date,level);if(!p){feedback='No puzzle is scheduled for this date.';return;}
- const official=date===today&&!records.some(r=>r.mode==='daily'&&r.date===date&&r.puzzle.difficulty===level&&r.official);
- abandonCurrent(()=>begin(p,'daily',{date,official}));
+ abandonCurrent(()=>{const official=date===localDate()&&!records.some(r=>r.mode==='daily'&&r.date===date&&r.puzzle.difficulty===level&&r.official);begin(p,'daily',{date,official});});
 }
-function statusDaily(level,date=today){const r=records.find(r=>r.mode==='daily'&&r.date===date&&r.puzzle.difficulty===level&&r.official);return r?(r.solved?'✓ Solved':'Attempted'):session?.mode==='daily'&&session.date===date&&session.puzzle.difficulty===level?'In progress':'';}
+function statusDaily(level,date,saved,active){const r=saved.find(r=>r.mode==='daily'&&r.date===date&&r.puzzle.difficulty===level&&r.official);return r?(r.solved?'✓ Solved':'Attempted'):active?.mode==='daily'&&active.date===date&&active.puzzle.difficulty===level?'In progress':'';}
 function setup(mode){setupMode=mode;selected=0;chosenLength='auto';navigate('setup');}
 function pick(level=selected,length=chosenLength,rules=DEFAULT_RULES){return pickPuzzle(data,level,length,recent,Math.random,rules);}
 function startSetup(){
- const level=setupMode==='endless'&&endlessStyle==='mixed'?Math.floor(Math.random()*5):selected;
  const rules=setupMode==='trial'?DEFAULT_RULES:normalizeRules(settings.dictionaryRules);
- let p=pick(level,chosenLength,rules);
- if(!p&&endlessStyle==='mixed')p=pick(selected,chosenLength,rules);
- if(!p){feedback='No puzzles available for that word length.';return;}
+ const style=setupMode==='endless'?endlessStyle:'fixed';
+ const p=pickModePuzzle(data,{style,level:selected,length:chosenLength,recent,rules});
+ if(!p){feedback='No puzzles available for that word length and dictionary settings.';return;}
+ const level=p.difficulty;
  abandonCurrent(()=>{
   if(setupMode==='endless')begin(p,'endless',{style:endlessStyle,lengthChoice:chosenLength,level,round:1,runId:newLocalId(),series:emptySeries()});
   else if(setupMode==='trial'){trial={trialId:newLocalId(),rules:DEFAULT_RULES,deadline:Date.now()+duration*1000,duration,started:Date.now(),level:selected,lengthChoice:chosenLength,dictionary:data.version,solved:0,totalPoints:0,skips:0,lastSolvedAt:0};begin(p,'trial');}
@@ -242,7 +246,7 @@ function undo(){if(!session||session.duel||session.history.length<=1)return;sess
 function hint(){if(!graph||session.mode==='trial'||session.duel||(session.mode==='pass'&&match?.style==='speed'))return;const ids=hintRoute(graph,graphLookup.get(current),graphLookup.get(session.puzzle.target),{rules:session.puzzle.rules,level:session.puzzle.difficulty,remainingMoves:session.puzzle.reference+2-session.moves-session.hints-1});if(!ids||ids.length<2){feedback='No route available.';return;}session={...session,hints:session.hints+1};feedback='Try '+graph.words[ids[1]].toLowerCase()+'.';gameFeedback.play('hint',settings);persist();}
 function optimal(p){const g=data.graphs[p.length],l=g?makeLookup(g):null;if(!g||!l?.has(p.start)||!l.has(p.target))return [];return (friendlyRoute(g,l.get(p.start),l.get(p.target),i=>wordAllowed(g,i,p.rules))||[]).map(i=>g.words[i]);}
 function record(solved,reason=''){
- const p=session.puzzle;const r={id:newLocalId(),sessionId:session.sessionId,runId:session.runId,trialId:trial?.trialId,matchId:match?.matchId,undos:session.undos,mode:session.mode,puzzle:p,history:[...session.history],moves:session.moves,hints:session.hints,seconds:Math.floor((Date.now()-session.started)/1000),score:score(session.moves,session.hints,p),solved,date:session.date||today,official:!!session.official,countsForStreak:!!session.official&&session.date===localDate(),reason,style:session.style,lengthChoice:session.lengthChoice,round:session.round??match?.round,player:session.player};
+ const p=session.puzzle;const r={id:newLocalId(),sessionId:session.sessionId,runId:session.runId,trialId:trial?.trialId,matchId:match?.matchId,undos:session.undos,mode:session.mode,puzzle:p,history:[...session.history],moves:session.moves,hints:session.hints,seconds:Math.max(0,Math.floor((Date.now()-session.started)/1000)),score:score(session.moves,session.hints,p),solved,date:session.date||today,official:!!session.official,countsForStreak:!!session.official&&session.date===localDate(),reason,style:session.style,lengthChoice:session.lengthChoice,round:session.round??match?.round,player:session.player};
  r.points=pointsForRecord(r);
  if(session.mode==='endless')r.series=addToSeries(restoreSeries(session,records),r);
  if(session.mode!=='pass')records=retainRecords([r,...records]);return r;
@@ -250,7 +254,7 @@ function record(solved,reason=''){
 function completePuzzle(){
  if(session.mode==='trial'){
   const r=record(true);
-  trial={...trial,solved:trial.solved+1,totalPoints:trial.totalPoints===null?null:trial.totalPoints+r.points,lastSolvedAt:Date.now()-trial.started};
+  trial={...trial,solved:trial.solved+1,totalPoints:trial.totalPoints===null?null:trial.totalPoints+r.points,lastSolvedAt:Math.max(0,Date.now()-trial.started)};
   nextTrial(rating(r.score)+' · '+r.points+' points');return;
  }
  if(session.mode==='pass'){
@@ -270,16 +274,17 @@ function giveUp(){
  });
 }
 function advanceEndless(){
- let lvl=result.puzzle.difficulty;if(result.style==='progressive')lvl=Math.min(4,lvl+(result.solved?1:0));if(result.style==='mixed')lvl=Math.floor(Math.random()*5);
- let p=pick(lvl,result.lengthChoice||'auto',result.puzzle.rules)||pick(lvl,'auto',result.puzzle.rules);
- if(!p){feedback='No puzzles available.';return;}
- const old=result;endlessResult=null;
- begin(p,'endless',{style:old.style||'fixed',lengthChoice:old.lengthChoice||'auto',level:lvl,round:(old.round||1)+1,runId:old.runId||newLocalId(),series:old.series||emptySeries()});
+ const old=result,style=old.style||'fixed',lengthChoice=old.lengthChoice||'auto';
+ const level=Math.min(4,old.puzzle.difficulty+(style==='progressive'&&old.solved?1:0));
+ const p=pickModePuzzle(data,{style,level,length:lengthChoice,recent,rules:old.puzzle.rules});
+ if(!p){navigate('results');feedback='No further puzzles with these settings. Your results are saved; end this session to change settings.';return;}
+ endlessResult=null;
+ begin(p,'endless',{style,lengthChoice,level:p.difficulty,round:(old.round||1)+1,runId:old.runId||newLocalId(),series:old.series||emptySeries()});
 }
-function skipEndless(){ask('Skip this puzzle?',()=>{result=record(false,'skipped');session=null;advanceEndless();});}
-function nextTrial(message=''){if(Date.now()>=trial.deadline){finishTrial();return;}begin(pick(trial.level,trial.lengthChoice),'trial');feedback=message;}
+function skipEndless(){ask('Skip this puzzle?',()=>{result=record(false,'skipped');endlessResult=result;session=null;persist();advanceEndless();});}
+function nextTrial(message=''){if(Date.now()>=trial.deadline){finishTrial();return;}const p=pick(trial.level,trial.lengthChoice,DEFAULT_RULES);if(!p){finishTrial(true,true);feedback='No further puzzles available. Your completed results are saved.';return;}begin(p,'trial');feedback=message;}
 function skipTrial(){if(!trial)return;if(Date.now()>=trial.deadline){finishTrial();return;}record(false,'skipped');trial={...trial,deadline:trial.deadline-5000,skips:trial.skips+1};nextTrial('Skipped · 5 seconds used');}
-function finishTrial(show=true){if(!trial)return;if(show&&pending)resolveConfirm(false);let summary={...trial,mode:'trial-summary',date:today,id:'trial-'+(trial.trialId||newLocalId())};records=retainRecords([summary,...records]);result=summary;trial=null;session=null;persist();if(show&&data)navigate('trialResult');}
+function finishTrial(show=true,interrupted=false){if(!trial)return;if(show&&pending)resolveConfirm(false);let summary=trialSummary({...trial,trialId:trial.trialId||newLocalId()},localDate(),{interrupted});records=retainRecords([summary,...records]);result=summary;trial=null;session=null;persist();if(show&&data)navigate('trialResult');}
 function startMatchTurn(){
  if(match.style==='duel')begin(match.puzzle,'pass',{duel:true,turn:match.turn,round:match.round});
  else begin(match.puzzle,'pass',{player:match.turn,round:match.round});
@@ -317,7 +322,7 @@ function matchStanding(style,t,roundCount){
  if(style==='speed')return timeText(t.seconds)+' · '+t.solved+'/'+roundCount+' solved';
  return t.points+' points · '+t.solved+'/'+roundCount+' solved';
 }
-function openReview(r){review=r;navigate('review');}
+function openReview(r){review=r;reviewOrigin=screen==='results'?'results':'stats';navigate('review');}
 function shareResult(){if(!result?.puzzle)return;const r=result;const txt='Worddrift · '+LEVELS[r.puzzle.difficulty]+' '+r.date+'\n'+(r.solved?rating(r.score)+' · '+r.moves+' moves'+(r.hints?' + '+r.hints+' '+(r.hints===1?'hint':'hints'):''):'Unsolved')+' · '+timeText(r.seconds)+'\n'+(r.mode==='endless'?pointsForRecord(r)+' points · ':'')+'Goal: '+(r.puzzle.reference+2)+'\n'+window.location.href.split('#')[0];if(navigator.share)navigator.share({text:txt}).catch(()=>{});else navigator.clipboard?.writeText(txt).then(()=>feedback='Copied to clipboard.').catch(()=>feedback='Could not copy result.');}
 function changeDictionaryRule(bit,value){const rules=normalizeRules(settings.dictionaryRules);changeSetting('dictionaryRules',value?rules|bit:rules&~bit);}
 function changeSetting(name,value){settings={...settings,[name]:value};persist();
@@ -363,7 +368,17 @@ function exportWordReports(){
  a.href=url;a.download='worddrift-word-reports-'+today+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function downloadBackup(){const blob=new Blob([JSON.stringify({version:1,...snapshot()},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='worddrift-backup-'+today+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-async function restoreBackup(e){try{const obj=JSON.parse(await e.target.files?.[0]?.text());if(obj.version!==1||!Array.isArray(obj.records)||!obj.settings)throw Error();ask('Replace local progress with this backup?',()=>{cloud.pause();loadProgress(obj);hydrateGame();persist();feedback='Backup restored.';});}catch{feedback='This is not a valid Worddrift backup.';}e.target.value='';}
+async function restoreBackup(e){
+ const file=e.target.files?.[0];e.target.value='';if(!file)return;
+ try{
+  const restored=decodeBackup(JSON.parse(await file.text()));
+  ask('Replace local progress with this backup?',async()=>{
+   cloud.pause();
+   try{await applyCloudSnapshot(restored);feedback='Backup restored.';}
+   catch{feedback='Could not restore this backup. Your previous progress was retained.';}
+  });
+ }catch{feedback='This is not a valid Worddrift backup.';}
+}
 async function install(){if(installPrompt){await installPrompt.prompt();installPrompt=null;}else feedback='Open your browser menu and choose Install app or Add to Home Screen.';}
 </script>
 
@@ -380,8 +395,8 @@ async function install(){if(installPrompt){await installPrompt.prompt();installP
  {#if session||match||trial||endlessResult}<button class="resume" onclick={resume}><span><strong>Continue playing</strong><small>{session?session.puzzle.start.toLowerCase()+' → '+session.puzzle.target.toLowerCase():match?'Pass & play':endlessResult?'Endless · '+(endlessResult.series?.points||0)+' points':'Time trial'}</small></span><span class="arrow">→</span></button>{/if}
  <div class="menu-grid">
   <section class="daily-panel"><div class="section-line"><h1>Daily puzzles</h1><span class="date-label">{new Date(today+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric'})}</span></div>
-   <div class="daily-progress"><span>{dailyCompleted} of 5 solved</span><div class="progressdots">{#each LEVELS as level,i}<span class:done={statusDaily(i)==='✓ Solved'}></span>{/each}</div></div>
-   <div class="desktop-daily">{#each LEVELS as level,i}<button class="daily-row" onclick={()=>startDaily(i)}><span>{level}</span><small>{statusDaily(i)||'Play'}</small><span class="arrow" aria-hidden="true">→</span></button>{/each}</div>
+   <div class="daily-progress"><span>{dailyCompleted} of 5 solved</span><div class="progressdots">{#each LEVELS as level,i}<span class:done={statusDaily(i,today,records,session)==='✓ Solved'}></span>{/each}</div></div>
+   <div class="desktop-daily">{#each LEVELS as level,i}<button class="daily-row" onclick={()=>startDaily(i)}><span>{level}</span><small>{statusDaily(i,today,records,session)||'Play'}</small><span class="arrow" aria-hidden="true">→</span></button>{/each}</div>
    <button class="mobile-daily primary" onclick={()=>navigate('daily')}>Choose difficulty <span aria-hidden="true">→</span></button>
    <button class="textbutton" onclick={()=>{archiveDate=today;navigate('archive');}}>Puzzle archive</button>
   </section>
@@ -391,12 +406,12 @@ async function install(){if(installPrompt){await installPrompt.prompt();installP
 {:else if screen==='daily'||screen==='archive'}
  <button class="back" onclick={menu}>← Home</button><h1 class="page-title">{screen==='daily'?'Daily puzzles':'Puzzle archive'}</h1>
  {#if screen==='archive'}<label class="field">Puzzle date <input type="date" bind:value={archiveDate} min="2026-01-01" max={today}/></label><p class="muted">Past puzzles are practice and do not restore streaks.</p>{:else}<p class="muted">Five new puzzles every day. One official attempt per difficulty.</p>{/if}
- <section class="panel daily-list">{#each LEVELS as level,i}<button class="daily-row" onclick={()=>startDaily(i,screen==='archive'?archiveDate:today)}><span>{level}</span><small>{statusDaily(i,screen==='archive'?archiveDate:today)||'Play'}</small><span class="arrow" aria-hidden="true">→</span></button>{/each}</section>
+ <section class="panel daily-list">{#each LEVELS as level,i}<button class="daily-row" onclick={()=>startDaily(i,screen==='archive'?archiveDate:today)}><span>{level}</span><small>{statusDaily(i,screen==='archive'?archiveDate:today,records,session)||'Play'}</small><span class="arrow" aria-hidden="true">→</span></button>{/each}</section>
 {:else if screen==='setup'}
  <button class="back" onclick={menu}>← Home</button><h1 class="page-title">{modes.find(m=>m.id===setupMode)?.title}</h1>
  <section class="panel config">
  {#if setupMode==='endless'}<label class="field">Play style <select aria-label="Play style" bind:value={endlessStyle}><option value="fixed">Fixed difficulty</option><option value="progressive">Progressive</option><option value="mixed">Mixed difficulties</option></select></label>{/if}
- <label class="field">Difficulty <select aria-label="Difficulty" bind:value={selected}>{#each LEVELS as level,i}<option value={i}>{level}</option>{/each}</select></label>
+ {#if setupMode!=='endless'||endlessStyle!=='mixed'}<label class="field">Difficulty <select aria-label="Difficulty" bind:value={selected}>{#each LEVELS as level,i}<option value={i}>{level}</option>{/each}</select></label>{/if}
  <label class="field">Word length <select aria-label="Word length" bind:value={chosenLength}><option value="auto">Any length</option>{#each lengths as len}<option value={len}>{len} letters</option>{/each}</select></label>
  {#if setupMode==='trial'}<label class="field">Duration <select aria-label="Duration" bind:value={duration}>{#each [60,120,180,300] as secs}<option value={secs}>{secs/60} {secs===60?'minute':'minutes'}</option>{/each}</select></label><p class="muted">No hints. Skipping costs 5 seconds. The clock keeps running when you leave.</p>{/if}
  {#if setupMode==='pass'}<label class="field">Match type <select aria-label="Match type" bind:value={matchStyle}><option value="score">Score match</option><option value="speed">Speed race</option><option value="duel">Duel</option></select></label><label class="field">Rounds <select aria-label="Rounds" bind:value={matchRounds}>{#each [1,3,5,10] as n}<option value={n}>{n} {n===1?'round':'rounds'}</option>{/each}</select></label><label class="field">First player <input bind:value={player1} maxlength="24"/></label><label class="field">Second player <input bind:value={player2} maxlength="24"/></label><p class="muted">{matchStyle==='duel'?'Take turns changing a letter. No repeats, hints or undo.':matchStyle==='speed'?'Both players solve the same puzzle. Fastest time wins; no hints.':'Both players solve the same puzzle. Highest cumulative points wins.'}</p>{/if}
@@ -404,7 +419,7 @@ async function install(){if(installPrompt){await installPrompt.prompt();installP
  <button class="primary" onclick={startSetup}>Start playing <span>→</span></button>
  </section>
 {:else if screen==='game'&&session}
- <div class="game-heading"><button class="back" onclick={menu}>← Home</button><span class="mode-badge">{session.mode==='daily'?'Daily':session.mode==='trial'?'Time trial':session.mode==='pass'?'Pass & play':session.mode==='practice'?'Practice':'Endless'} · {LEVELS[session.puzzle.difficulty]}</span>{#if trial}<strong class:urgent={remaining<=10} class="timer">{timeText(remaining)}</strong>{:else}<span class="timer">{timeText(elapsed)}</span>{/if}</div>
+ <div class="game-heading"><button class="back" onclick={menu}>← Home</button><span class="mode-badge">{session.mode==='daily'?(session.official?'Daily':'Practice'):session.mode==='trial'?'Time trial':session.mode==='pass'?'Pass & play':session.mode==='practice'?'Practice':'Endless'} · {LEVELS[session.puzzle.difficulty]}</span>{#if trial}<strong class:urgent={remaining<=10} class="timer">{timeText(remaining)}</strong>{:else}<span class="timer">{timeText(elapsed)}</span>{/if}</div>
  <div class="game-layout"><section class="play-area">
  {#if session.mode==='pass'&&match}<p class="turn-label">{match.players[session.duel?session.turn:session.player]}{session.duel?'’s turn':''} · Round {match.round}/{match.roundCount}</p>{/if}
  <div class="word-section"><span class="word-label">Target</span><div class="target-word" style="--n:{session.puzzle.length}">{session.puzzle.target.toLowerCase()}</div></div>
@@ -424,7 +439,7 @@ async function install(){if(installPrompt){await installPrompt.prompt();installP
  {#if result.mode==='endless'}{#if result.series}<div class="series-summary"><h2>{result.series.partial?'Session (available results)':'Session'}</h2><div class="series-stats"><span><strong>{result.series.points}</strong> points</span><span><strong>{result.series.solved}</strong> solved</span><span><strong>{(result.series.points/Math.max(1,result.series.played)).toFixed(1)}</strong> avg/puzzle</span>{#if result.series.skips}<span><strong>{result.series.skips}</strong> skipped</span>{/if}</div></div>{/if}<button class="primary" onclick={advanceEndless}>Next puzzle →</button>{:else}<button class="primary" onclick={menu}>Back to home</button>{/if}
  <div class="button-row"><button class="secondary" onclick={()=>openReview(result)}>Review route</button><button class="secondary" onclick={shareResult}>Share result</button></div>{#if result.mode==='endless'}<button class="textbutton end-session" onclick={()=>{endlessResult=null;menu();}}>End session</button>{/if}</section>
 {:else if screen==='review'&&review}
- <button class="back" onclick={()=>navigate(result===review?'results':'stats')}>← Back</button><h1 class="page-title">Puzzle review</h1><p class="muted">{review.puzzle.start.toLowerCase()} → {review.puzzle.target.toLowerCase()}</p><div class="review-grid"><section class="panel"><h2>Your route</h2><p class="muted">{review.moves} {review.moves===1?'move':'moves'}{#if review.hints} + {review.hints} {review.hints===1?'hint':'hints'}{/if} · Goal {review.puzzle.reference+2}</p><ol class="route-list">{#each review.history as w,i}<li>{#each w.toLowerCase().split('') as letter,j}<span class:route-change={i>0&&w[j]!==review.history[i-1][j]}>{letter}</span>{/each}</li>{/each}</ol></section><section class="panel"><h2>Shortest route</h2>{#if reviewPath.length}<p class="muted">{reviewPath.length-1} moves{reviewPath.length-1!==review.puzzle.optimal?' · Current dictionary':''}</p><ol class="route-list">{#each reviewPath as w}<li>{w.toLowerCase()}</li>{/each}</ol>{:else}<p class="muted">No route in the current dictionary.</p>{/if}</section></div>
+ <button class="back" onclick={()=>navigate(reviewOrigin)}>← Back</button><h1 class="page-title">Puzzle review</h1><p class="muted">{review.puzzle.start.toLowerCase()} → {review.puzzle.target.toLowerCase()}</p><div class="review-grid"><section class="panel"><h2>Your route</h2><p class="muted">{review.moves} {review.moves===1?'move':'moves'}{#if review.hints} + {review.hints} {review.hints===1?'hint':'hints'}{/if} · Goal {review.puzzle.reference+2}</p><ol class="route-list">{#each review.history as w,i}<li>{#each w.toLowerCase().split('') as letter,j}<span class:route-change={i>0&&w[j]!==review.history[i-1][j]}>{letter}</span>{/each}</li>{/each}</ol></section><section class="panel"><h2>Shortest route</h2>{#if reviewPath.length}<p class="muted">{reviewPath.length-1} moves{reviewPath.length-1!==review.puzzle.optimal?' · Current dictionary':''}</p><ol class="route-list">{#each reviewPath as w}<li>{w.toLowerCase()}</li>{/each}</ol>{:else}<p class="muted">No route in the current dictionary.</p>{/if}</section></div>
 {:else if screen==='handover'&&match}
  <section class="result-page"><p class="eyebrow">PASS & PLAY</p><h1>Pass the device.</h1><p class="muted">{match.players[match.turn]}, it's your turn.{match.style==='duel'?'':' Your opponent’s route stays hidden until you both finish.'}</p><button class="primary" onclick={handover}>I'm ready →</button><button class="textbutton" onclick={menu}>Home</button></section>
 {:else if screen==='roundResult'&&match}
@@ -434,7 +449,7 @@ async function install(){if(installPrompt){await installPrompt.prompt();installP
 {:else if screen==='matchResult'&&result}
  <section class="result-page"><p class="eyebrow">{result.reason} · {result.roundCount} {result.roundCount===1?'round':'rounds'}</p><h1>{result.winner===null?'Draw':result.players[result.winner]+' wins'}</h1>{#each result.totals as t,i}<div class="panel match-score"><strong>{result.players[i]}</strong><span>{matchStanding(result.style,t,result.roundCount)}</span></div>{/each}<button class="primary" onclick={()=>setup('pass')}>Play again</button><button class="textbutton" onclick={menu}>Home</button></section>
 {:else if screen==='trialResult'&&result}
- <section class="result-page"><p class="eyebrow">TIME TRIAL COMPLETE</p><h1>Time's up.</h1><div class="stat-grid"><div><strong>{result.solved}</strong><span>Solved</span></div><div><strong>{result.totalPoints===null?'—':result.totalPoints}</strong><span>Points</span></div><div><strong>{result.skips}</strong><span>Skipped</span></div></div><button class="primary" onclick={()=>setup('trial')}>Play again</button><button class="textbutton" onclick={()=>{statsTab='trial';navigate('stats');}}>Local leaderboard</button></section>
+ <section class="result-page"><p class="eyebrow">TIME TRIAL COMPLETE</p><h1>{result.interrupted?'Trial ended.':"Time's up."}</h1><div class="stat-grid"><div><strong>{result.solved}</strong><span>Solved</span></div><div><strong>{result.totalPoints===null?'—':result.totalPoints}</strong><span>Points</span></div><div><strong>{result.skips}</strong><span>Skipped</span></div></div><button class="primary" onclick={()=>setup('trial')}>Play again</button><button class="textbutton" onclick={()=>{statsTab='trial';navigate('stats');}}>Local leaderboard</button></section>
 {:else if screen==='stats'}
  <button class="back" onclick={menu}>← Home</button><h1 class="page-title">Your stats</h1>
  <Stats {records} {today} dictionaryVersion={data.version} bind:active={statsTab} onReview={openReview} onArchive={date=>{archiveDate=date;navigate('archive');}}/>

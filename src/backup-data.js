@@ -21,7 +21,7 @@ export function decodeBackup(value){
  if(!obj(value)||value.version!==1||!obj(value.settings)||!Array.isArray(value.records)||!value.records.every(record)||
   (value.session!=null&&!activeSession(value.session))||(value.match!=null&&!activeMatch(value.match))||(value.trial!=null&&!activeTrial(value.trial))||
   (value.endlessResult!=null&&!attempt(value.endlessResult))||(value.recent!=null&&(!Array.isArray(value.recent)||!value.recent.every(v=>typeof v==='string'))))throw Error('This is not a valid or supported Worddrift backup.');
- if(value.session?.mode==='pass'&&!value.match||value.session?.mode==='trial'&&!value.trial)throw Error('This backup contains an incomplete game session.');
+ if((value.session?.mode==='pass'&&!value.match)||(value.session?.mode==='trial'&&!value.trial)||(value.trial&&value.session?.mode!=='trial')||(value.match&&!(value.session?.mode==='pass'||value.match.handover||value.match.between))||(value.match&&value.trial)||(value.match&&value.session&&value.session.mode!=='pass'))throw Error('This backup contains an incomplete game session.');
  return {settings:value.settings,records:value.records,session:value.session??null,match:value.match??null,trial:value.trial??null,recent:value.recent??[],endlessResult:value.endlessResult??null};
 }
 export const encodeBackup=snapshot=>JSON.stringify({version:1,...snapshot});
