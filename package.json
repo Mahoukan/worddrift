@@ -1,6 +1,6 @@
 {
   "name": "worddrift",
-  "version": "0.1.0",
+  "version": "1.0.0-beta.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -23,5 +23,6 @@
     "vite": "8.4.5",
     "wordlist-english": "1.2.1",
     "wordnet-db": "3.1.14"
-  }
+  },
+  "license": "SEE LICENSE IN LICENSE"
 }

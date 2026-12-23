@@ -4,6 +4,8 @@ const dir='dist';
 for(const name of ['graph.json','definitions.json','wiktionary-definitions.json'])fs.rmSync(path.join(dir,'data',name),{force:true});
 fs.mkdirSync(path.join(dir,'licenses'),{recursive:true});
 for(const family of ['newsreader','source-sans-3'])fs.copyFileSync('node_modules/@fontsource-variable/'+family+'/LICENSE',path.join(dir,'licenses',family+'-OFL.txt'));
+fs.copyFileSync('LICENSE',path.join(dir,'license.txt'));
+fs.copyFileSync('node_modules/svelte/LICENSE.md',path.join(dir,'licenses','svelte-MIT.txt'));
 const files=[];function visit(d){for(const item of fs.readdirSync(d,{withFileTypes:true})){const p=path.join(d,item.name);if(item.isDirectory())visit(p);else if(item.name!=='sw.js')files.push(p);}}visit(dir);
 const h=createHash('sha256');for(const p of files.sort()){h.update(p);h.update(fs.readFileSync(p));}const version=h.digest('hex').slice(0,12);
 const list=files.map(p=>'./'+p.replace(/^dist\//,''));
@@ -48,7 +50,12 @@ self.addEventListener('activate',e=>e.waitUntil((async()=>{
 })()));
 self.addEventListener('fetch',e=>{
  if(e.request.method!=='GET'||!e.request.url.startsWith(self.registration.scope))return;
- if(e.request.mode==='navigate'){e.respondWith(caches.open(CACHE).then(c=>c.match(absolute('./index.html'))).then(r=>r||fetch(e.request)));return;}
+ if(e.request.mode==='navigate'){
+  const url=new URL(e.request.url);url.search='';url.hash='';
+  const page=url.href===self.registration.scope?absolute('./index.html'):SHELL.some(p=>absolute(p)===url.href)?url.href:null;
+  if(page)e.respondWith(caches.open(CACHE).then(c=>c.match(page)).then(r=>r||fetch(e.request)));
+  return;
+ }
  if(packed.test(new URL(e.request.url).pathname)){
   e.respondWith((async()=>{
    const dict=await caches.open(DICTIONARY),cached=await dict.match(e.request);if(cached)return cached;
