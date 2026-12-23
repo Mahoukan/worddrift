@@ -148,7 +148,9 @@ with sync_playwright() as pw:
  # offline solving, reload of a completed session, skips and mixed difficulty.
  ctx,page,errors=new_page(browser,offline_ready=True)
  page.wait_for_function("navigator.serviceWorker.controller !== null",timeout=45000)
- expect(page.get_by_text('Available offline',exact=True)).to_be_visible(timeout=20000)
+ click(page,'Settings')
+ expect(page.get_by_text('Full dictionary available offline.',exact=True)).to_be_visible(timeout=20000)
+ home(page)
  ctx.set_offline(True);page.reload(wait_until='domcontentloaded');heading(page,'Daily puzzles')
  start_mode(page,'Endless',length='3',level='3',style='progressive')
  expect(page.locator('.word-editor .letter')).to_have_count(3)

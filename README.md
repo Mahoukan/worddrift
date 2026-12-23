@@ -1,6 +1,6 @@
 # Worddrift
 
-A free word puzzle. Change one letter at a time to get from one word to another. Every step has to be a real word.
+A word puzzle. Change one letter at a time to get from one word to another. Every step has to be a real word.
 
 **[Play Worddrift](https://mahoukan.github.io/worddrift/)**
 
@@ -15,7 +15,7 @@ A free word puzzle. Change one letter at a time to get from one word to another.
 
 Progress is saved locally. The game works offline once the dictionary has downloaded. Google Drive backup is optional; no account is needed to play.
 
-Install it using your browser's **Install app** or **Add to Home Screen** option.
+Use **Install app** on the home screen, or your browser’s **Add to Home Screen** option.
 
 ## Development
 
@@ -47,6 +47,6 @@ Use **Report a word** in the game for dictionary issues. For bugs or suggestions
 
 ## Licence
 
-Copyright © 2026 Mahoukan. Licensed under the [PolyForm Strict License 1.0.0](LICENSE). Free for personal and other permitted non-commercial uses, including educational institutions. Commercial uses outside the licence, modifications and redistribution require separate permission. Sharing the game link is welcome. See [NOTICE](NOTICE).
+Copyright © 2026 Mahoukan. Licensed under the [PolyForm Strict License 1.0.0](LICENSE). Personal and other permitted non-commercial uses, including educational institutions, are allowed. Commercial uses outside the licence, modifications and redistribution require separate permission. Sharing the game link is welcome. See [NOTICE](NOTICE).
 
 Dictionary data, definitions, fonts and other third-party components retain their own licences. Full [dictionary attribution](https://mahoukan.github.io/worddrift/data/DICTIONARY-SOURCES.txt) is included with the game.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-beta.3 — 23 December 2026
+
+- Link to app installation directly from the home menu, with browser instructions when needed.
+- Simplify public-facing wording; offline status remains in Settings.
+
 ## 1.0.0-beta.2 — 23 December 2026
 
 - Adopt the standard PolyForm Strict License 1.0.0 for the original app. Third-party licences are unchanged.

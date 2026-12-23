@@ -117,8 +117,8 @@ nav button:hover,.textbutton:hover,.back:hover { color: var(--ink); text-decorat
 .resume strong { font-weight: 600; }
 .resume small { font-size: 1rem; font-family: var(--serif); }
 .home-footer {
-  display: flex; justify-content: space-between; gap: 10px; color: var(--muted);
-  font-size: 0.7647rem; border-top: 1px solid var(--line); padding-top: 15px; margin-top: 40px;
+  display: flex; justify-content: space-between; align-items:center; gap: 10px; color: var(--muted);
+  font-size: 0.7647rem; border-top: 1px solid var(--line); padding-top: 6px; margin-top: 40px;
 }
 
 /* Shared components */
@@ -481,10 +481,17 @@ nav button,.back,.textbutton,.toggle,.history-toggle,.stats-tabs button { min-he
 .cloud-account { font-size: .9rem; overflow-wrap: anywhere; }
 .cloud-error { color: var(--danger); overflow-wrap: anywhere; }
 .cloud-panel select { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
-.cloud-footer-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; text-align: right; }
+.cloud-footer-link { padding: 8px 0; min-height:44px; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; text-underline-offset:3px; text-align: left; }
 
 /* Release information uses the same typography and palette as the game. */
-.footer-links { display:flex; align-items:center; flex-wrap:wrap; gap:16px; }
+.footer-links { display:flex; align-items:center; flex-wrap:wrap; gap:16px; margin-left:auto; }
+.footer-links a { display:inline-flex; align-items:center; min-height:44px; }
+.install-dialog h2 { font-family:var(--serif); font-size:1.65rem; font-weight:520; }
+.install-dialog p { margin:12px 0; }
+.install-steps { display:grid; gap:12px; margin:16px 0; }
+.install-steps dt { font-weight:600; }
+.install-steps dd { color:var(--muted); margin:2px 0 0; }
+.install-dialog .primary { width:100%; margin-top:8px; }
 .footer-links a,.about-links a,.cloud-panel a { color:var(--accent); text-underline-offset:3px; }
 .about-panel p { margin:0; overflow-wrap:anywhere; }
 .about-details { margin:0; display:grid; gap:6px; }

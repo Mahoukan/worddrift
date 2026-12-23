@@ -24,7 +24,8 @@ let systemDark=schemeQuery.matches;
 let today=localDate(), now=Date.now(), settings=defaultSettings(), records=[], session=null, match=null, trial=null, endlessResult=null;
 let selected=0, chosenLength='auto', endlessStyle='fixed', duration=120, matchStyle='score', matchRounds=3, player1='Player 1',player2='Player 2';
 let current='',draft='',cursor=0,feedback='',historyOpen=false,result=null,review=null,reviewOrigin='stats', archiveDate=today, setupMode='endless', pending=null,confirmText='';
-let recent=[], installPrompt=null,statsTab='overview',installed=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+const standaloneQuery=matchMedia('(display-mode: standalone)');
+let recent=[],installPrompt=null,installing=false,installDialog,statsTab='overview',installed=standaloneQuery.matches||navigator.standalone===true;
 let mainContent,confirmDialog,editor,announcement='';
 let wordReports=[],reportEditor=null,reportDialog,reportSaved=null,reportBusy=false,reportError='',reportOpened=false,online=navigator.onLine;
 let driveView,googlePrepared=googleReady(),googlePreparing=false,googleError='',selectedBackup='';
@@ -149,11 +150,12 @@ onMount(()=>{
  navigator.serviceWorker?.addEventListener('controllerchange',checkOfflineReady);
  const install=e=>{e.preventDefault();installPrompt=e;};
  window.addEventListener('beforeinstallprompt',install);
- const appInstalled=()=>{installed=true;installPrompt=null;};window.addEventListener('appinstalled',appInstalled);
+ const appInstalled=()=>{installed=true;installPrompt=null;installDialog?.close();};window.addEventListener('appinstalled',appInstalled);
+ const displayChanged=e=>{if(e.matches)appInstalled();};standaloneQuery.addEventListener('change',displayChanged);
  const schemeChanged=e=>systemDark=e.matches;schemeQuery.addEventListener('change',schemeChanged);
  const network=()=>{online=navigator.onLine;if(online){checkOfflineReady();cloud.flush();}};window.addEventListener('online',network);window.addEventListener('offline',network);
  const vis=()=>{if(document.visibilityState==='hidden'){persist();cloud.flush();}};document.addEventListener('visibilitychange',vis);
- return()=>{alive=false;cloud.shutdown();gameFeedback.close();navigator.serviceWorker?.removeEventListener('controllerchange',checkOfflineReady);schemeQuery.removeEventListener('change',schemeChanged);clearInterval(t);window.removeEventListener('beforeinstallprompt',install);window.removeEventListener('appinstalled',appInstalled);window.removeEventListener('online',network);window.removeEventListener('offline',network);document.removeEventListener('visibilitychange',vis);};
+ return()=>{alive=false;cloud.shutdown();gameFeedback.close();navigator.serviceWorker?.removeEventListener('controllerchange',checkOfflineReady);schemeQuery.removeEventListener('change',schemeChanged);clearInterval(t);window.removeEventListener('beforeinstallprompt',install);window.removeEventListener('appinstalled',appInstalled);standaloneQuery.removeEventListener('change',displayChanged);window.removeEventListener('online',network);window.removeEventListener('offline',network);document.removeEventListener('visibilitychange',vis);};
 });
 async function focusScreen(next){
  await tick();
@@ -381,7 +383,14 @@ async function restoreBackup(e){
   });
  }catch{feedback='This is not a valid Worddrift backup.';}
 }
-async function install(){if(installPrompt){await installPrompt.prompt();installPrompt=null;}else feedback='Choose Install app or Add to Home Screen in your browser. On iPhone or iPad, use Safari’s Share menu.';}
+async function install(){
+ if(installed||installing)return;
+ if(!installPrompt){installDialog?.showModal();return;}
+ const prompt=installPrompt;installPrompt=null;installing=true;
+ try{await prompt.prompt();}
+ catch{if(!installed)installDialog?.showModal();}
+ finally{installing=false;}
+}
 </script>
 
 <svelte:window onkeydown={keydown}/>
@@ -404,7 +413,7 @@ async function install(){if(installPrompt){await installPrompt.prompt();installP
   </section>
   <section class="other-modes"><h2>Other modes</h2>{#each modes as m}<button class="mode-card" onclick={()=>setup(m.id)}><span><strong>{m.title}</strong><small>{m.desc}</small></span><span class="arrow" aria-hidden="true">→</span></button>{/each}</section>
  </div>
- <footer class="home-footer"><span>{offlineReady?'Available offline':'Progress stored on this device'}</span>{#if driveView.enabled&&driveView.dirty&&(!driveView.connected||driveView.review||driveView.paused)}<button class="cloud-footer-link" onclick={()=>navigate('settings')}>{driveView.connected?'Cloud backup needs attention':'Reconnect backup'}</button>{/if}<div class="footer-links"><button class="cloud-footer-link" onclick={()=>navigate('about')}>About</button><a href="./privacy.html">Privacy</a></div></footer>
+ <footer class="home-footer">{#if !installed}<button class="cloud-footer-link install-link" onclick={install} disabled={installing}>Install app</button>{/if}{#if driveView.enabled&&driveView.dirty&&(!driveView.connected||driveView.review||driveView.paused)}<button class="cloud-footer-link" onclick={()=>navigate('settings')}>{driveView.connected?'Cloud backup needs attention':'Reconnect backup'}</button>{/if}<div class="footer-links"><button class="cloud-footer-link" onclick={()=>navigate('about')}>About</button><a href="./privacy.html">Privacy</a></div></footer>
 {:else if screen==='daily'||screen==='archive'}
  <button class="back" onclick={menu}>← Home</button><h1 class="page-title">{screen==='daily'?'Daily puzzles':'Puzzle archive'}</h1>
  {#if screen==='archive'}<label class="field">Puzzle date <input type="date" bind:value={archiveDate} min="2026-01-01" max={today}/></label><p class="muted">Past puzzles are practice and do not restore streaks.</p>{:else}<p class="muted">Five new puzzles every day. One official attempt per difficulty.</p>{/if}
@@ -459,9 +468,9 @@ async function install(){if(installPrompt){await installPrompt.prompt();installP
  <button class="back" onclick={menu}>← Home</button><h1 class="page-title">About Worddrift</h1>
  <section class="panel config about-panel">
   <p>A word puzzle by Mahoukan. Change one letter at a time to find your way from one word to another.</p>
-  <p>Free to play, without ads or a required account. Progress is stored on your device, with optional Google Drive backup.</p>
+  <p>No account is required. Progress is stored on your device, with optional Google Drive backup.</p>
   <dl class="about-details"><div><dt>Version</dt><dd>{APP_VERSION}</dd></div><div><dt>Dictionary</dt><dd>{data.version}</dd></div></dl>
-  <h2>Licence</h2><p>Copyright © 2026 Mahoukan. PolyForm Strict License 1.0.0. Free for personal and other permitted non-commercial uses, including education.</p>
+  <h2>Licence</h2><p>Copyright © 2026 Mahoukan. PolyForm Strict License 1.0.0. Personal, educational and other permitted non-commercial uses are allowed.</p>
   <div class="about-links"><a href="./terms.html">Terms of use</a><a href="./license.txt">Full licence</a><a href="./notice.txt">Copyright and notices</a><a href="./privacy.html">Privacy policy</a></div>
   <h2>Credits &amp; feedback</h2><p>Dictionary data and third-party components retain their own licences.</p>
   <div class="about-links"><a href="./data/DICTIONARY-SOURCES.txt">Dictionary sources</a><a href="./licenses/newsreader-OFL.txt">Newsreader font</a><a href="./licenses/source-sans-3-OFL.txt">Source Sans 3 font</a><a href="./licenses/svelte-MIT.txt">Svelte licence</a><a href="https://github.com/Mahoukan/worddrift" target="_blank" rel="noreferrer">Project on GitHub ↗</a><button class="textbutton" onclick={()=>openWordReport()}>Report a word</button></div>
@@ -498,7 +507,7 @@ async function install(){if(installPrompt){await installPrompt.prompt();installP
   {#if driveView.enabled}<button class="textbutton danger" disabled={driveView.busy} onclick={()=>ask('Disconnect Google Drive on this device? Local progress and existing cloud backups will be kept.',()=>cloud.disconnect())}>Disconnect Google Drive</button>{/if}
   <p class="muted">Optional. Only Worddrift’s app-data storage and account identification are accessed. Access expires; reconnect to keep backing up. No password or access token is saved in persistent storage. <a href="./privacy.html">Privacy policy</a>.</p>
  </div>
- <p class="muted">{offlineReady?'Full dictionary available offline.':'Offline dictionary is not ready yet. Keep Worddrift open with a connection until it is cached.'}</p><button class="secondary" onclick={downloadBackup}>Export backup</button><label class="secondary file-button">Import backup<input type="file" accept=".json,application/json" disabled={driveView.busy} onchange={restoreBackup}/></label><button class="secondary" disabled={installed} onclick={install}>{installed?'Worddrift is installed':installPrompt?'Install Worddrift':'Add to home screen'}</button><button class="textbutton danger" disabled={driveView.busy} onclick={()=>ask('Delete all local progress and settings? Existing Google Drive backups will be kept.',()=>{cloud.pause();settings=defaultSettings();records=[];session=null;trial=null;match=null;endlessResult=null;recent=[];dictionaryNotice='';persist();feedback='Local progress reset.';})}>Reset progress</button></section>
+ <p class="muted">{offlineReady?'Full dictionary available offline.':'Offline dictionary is not ready yet. Keep Worddrift open with a connection until it is cached.'}</p><button class="secondary" onclick={downloadBackup}>Export backup</button><label class="secondary file-button">Import backup<input type="file" accept=".json,application/json" disabled={driveView.busy} onchange={restoreBackup}/></label>{#if !installed}<button class="secondary" disabled={installing} onclick={install}>Install app</button>{/if}<button class="textbutton danger" disabled={driveView.busy} onclick={()=>ask('Delete all local progress and settings? Existing Google Drive backups will be kept.',()=>{cloud.pause();settings=defaultSettings();records=[];session=null;trial=null;match=null;endlessResult=null;recent=[];dictionaryNotice='';persist();feedback='Local progress reset.';})}>Reset progress</button></section>
  <section class="panel config"><h2>Dictionary</h2><p class="muted">{customWordCount.toLocaleString()} permitted words in custom games. Regional spellings, rare and scientific words remain included.</p>
  <label class="toggle">Slang & colloquial words <input type="checkbox" checked={!!(settings.dictionaryRules&CATEGORY.SLANG)} onchange={e=>changeDictionaryRule(CATEGORY.SLANG,e.target.checked)}/></label>
  <label class="toggle">Geographical names <input type="checkbox" checked={!!(settings.dictionaryRules&CATEGORY.GEO)} onchange={e=>changeDictionaryRule(CATEGORY.GEO,e.target.checked)}/></label>
@@ -525,6 +534,17 @@ async function install(){if(installPrompt){await installPrompt.prompt();installP
 {#if dictionaryNotice}<p class="notice" role="status">{dictionaryNotice}</p>{/if}
 {#if saveError}<p class="notice" role="alert">{saveError}</p>{/if}
 </main>
+<dialog class="modal install-dialog" bind:this={installDialog} aria-labelledby="install-title">
+ <h2 id="install-title">Install Worddrift</h2>
+ <p class="muted">Use your browser’s install option to open Worddrift like an app.</p>
+ <dl class="install-steps">
+  <div><dt>Android</dt><dd>Open the browser menu and choose Install app or Add to Home screen.</dd></div>
+  <div><dt>iPhone &amp; iPad</dt><dd>In Safari, open the Share menu, choose Add to Home Screen, then Add. Enable Open as Web App if shown.</dd></div>
+  <div><dt>Desktop</dt><dd>In a supported browser, use the install icon in the address bar or the browser’s install menu.</dd></div>
+ </dl>
+ <p class="muted">If the option isn’t available, open Worddrift in a supported browser. You can always play in your browser.</p>
+ <button class="primary" onclick={()=>installDialog.close()}>Done</button>
+</dialog>
 {#if pending}<dialog class="modal" bind:this={confirmDialog} aria-labelledby="confirm-title" aria-describedby="confirm-description" oncancel={e=>{e.preventDefault();resolveConfirm(false);}}><h2 id="confirm-title">Are you sure?</h2><p id="confirm-description">{confirmText}</p><div class="button-row"><button class="secondary" onclick={()=>resolveConfirm(false)}>Cancel</button><button class="primary" onclick={()=>resolveConfirm(true)}>Confirm</button></div></dialog>{/if}
 
 {#if reportEditor}
