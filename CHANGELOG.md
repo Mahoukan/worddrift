@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0 — 23 December 2026
+
+First stable release. Daily puzzles, Endless, Time Trial and Pass & Play are available, with offline play, local progress, optional Google Drive backup and custom themes. Existing beta progress is retained.
+
+Dictionary and puzzle difficulty improvements will continue based on player feedback. Google OAuth branding approval and wider real-device testing remain separate from this release.
+
 ## 1.0.0-beta.3 — 23 December 2026
 
 - Link to app installation directly from the home menu, with browser instructions when needed.
