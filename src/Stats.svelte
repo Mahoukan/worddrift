@@ -17,7 +17,7 @@
  const average=v=>v===null?'—':v.toFixed(1);
 </script>
 
-<div class="stats-tabs" aria-label="Statistics views">
+<div class="stats-tabs" role="group" aria-label="Statistics views">
  {#each STATS_TABS as [id,label]}<button class:active={active===id} aria-pressed={active===id} onclick={()=>active=id}>{label}</button>{/each}
 </div>
 {#if active==='overview'}
@@ -35,7 +35,7 @@
   <div class="calendar-toolbar"><button class="secondary" aria-label="Previous month" disabled={month<='2026-01'} onclick={()=>month=shiftMonth(month,-1)}>‹</button><strong>{monthName(month)}</strong><button class="secondary" aria-label="Next month" disabled={month>=today.slice(0,7)} onclick={()=>month=shiftMonth(month,1)}>›</button></div>
   <div class="calendar-grid">
    {#each ['M','T','W','T','F','S','S'] as label}<div class="calendar-weekday">{label}</div>{/each}
-   {#each cells as cell}{#if cell}<button class="calendar-day" class:today={cell.date===today} data-count={cell.solved} disabled={!cell.available} aria-label={cell.date+', '+cell.solved+' of 5 solved, '+cell.attempted+' attempted'} onclick={()=>onArchive(cell.date)}><span>{cell.day}</span><small>{cell.attempted?cell.solved+'/5':'·'}</small></button>{:else}<div></div>{/if}{/each}
+   {#each cells as cell}{#if cell}<button class="calendar-day" class:today={cell.date===today} aria-current={cell.date===today?'date':undefined} data-count={cell.solved} disabled={!cell.available} aria-label={cell.date+', '+cell.solved+' of 5 solved, '+cell.attempted+' attempted'} onclick={()=>onArchive(cell.date)}><span>{cell.day}</span><small>{cell.attempted?cell.solved+'/5':'·'}</small></button>{:else}<div></div>{/if}{/each}
   </div><p class="muted stats-note">Official completions only. Select a date to open its puzzles.</p>
  </section>
  <section class="panel stats-panel"><h2>By difficulty</h2>{#each daily.levels as row}<div class="list-row"><span>{row.label}<small>{row.solved} solved · {row.attempted} attempted</small></span><strong>{row.streak} day streak</strong></div>{/each}</section>
@@ -44,7 +44,7 @@
  <section class="panel stats-panel"><h2>Personal records</h2><div class="list-row"><span>Most solved in one run</span><strong>{endless.bestRunSolved??'—'}</strong></div><div class="list-row"><span>Highest points in one run</span><strong>{endless.bestRunPoints??'—'}</strong></div><div class="list-row"><span>Average points per puzzle</span><strong>{average(endless.averagePoints)}</strong></div><div class="list-row"><span>Recorded playtime</span><strong>{durationLabel(endless.seconds)}</strong></div><p class="muted stats-note">Skipped and unsolved puzzles earn zero points. Run records use available complete session totals.</p></section>
 {:else if active==='trial'}
  <section class="panel stats-panel"><h2>Local leaderboard</h2>
- {#if trial.groups.length}<label class="field">Puzzle settings <select bind:value={trialKey}>{#each trial.groups as group}<option value={group.key}>{group.label}</option>{/each}</select></label>
+ {#if trial.groups.length}<label class="field">Puzzle settings <select aria-label="Puzzle settings" bind:value={trialKey}>{#each trial.groups as group}<option value={group.key}>{group.label}</option>{/each}</select></label>
  {#if board}<div class="stat-grid stats-summary"><div><strong>{board.rows[0].solved}</strong><span>Best solved</span></div><div><strong>{board.rows[0].totalPoints}</strong><span>Points</span></div><div><strong>{board.attempts}</strong><span>Trials played</span></div></div>
  {#each board.rows as row,i}<div class="list-row"><span>#{i+1} · {row.date}<small>{row.skips} skipped{row.solved&&Number.isFinite(row.lastSolvedAt)?' · '+timeText(row.lastSolvedAt/1000)+' last solve':''}</small></span><strong>{row.solved} solved · {row.totalPoints} pts</strong></div>{/each}{/if}
  {:else}<p class="muted">Complete a time trial to set your first personal record.</p>{/if}

@@ -121,10 +121,10 @@ with sync_playwright() as p:
  no_overflow('menu 320 XL')
  page.get_by_role('button',name='Endless',exact=False).click()
  # Long-word fit under extra-large typography.
- page.get_by_label('Difficulty').select_option(label=page.get_by_label('Difficulty').locator('option').all_text_contents()[-1])
- lengths=page.get_by_label('Word length').locator('option').all_text_contents()
+ page.get_by_label('Difficulty',exact=True).select_option(label=page.get_by_label('Difficulty',exact=True).locator('option').all_text_contents()[-1])
+ lengths=page.get_by_label('Word length',exact=True).locator('option').all_text_contents()
  print('Difficulty options:',lengths)
- page.get_by_label('Word length').select_option(label=lengths[-1])
+ page.get_by_label('Word length',exact=True).select_option(label=lengths[-1])
  page.get_by_role('button',name='Start playing').click()
  expect(page.locator('.word-editor')).to_be_visible(timeout=10000)
  no_overflow('long word 320 XL dark')
