@@ -28,7 +28,7 @@ The production build generates the dictionary and puzzle graph from pinned spell
 - Local pass & play: multi-round score match, speed race and alternating duel.
 - Word definitions, hints, undo, shortest-route review, scoring and detailed mode-specific statistics.
 - Word reporting from accepted/rejected words and hints, with offline saved reports and optional anonymous submission through a pre-filled public Google Form.
-- Editorial, typography-led responsive layout with selectable lowercase letters, light/dark/system themes, adjustable text size and contrast, keyboard navigation, optional sound and vibration, IndexedDB progress with local storage fallback, manual JSON backup and offline cache.
+- Editorial, typography-led responsive layout with selectable lowercase letters, light/black/forest/system themes and custom colours, adjustable text size and contrast, keyboard navigation, optional sound and vibration, IndexedDB progress with local storage fallback, manual JSON backup and offline cache.
 
 ## Dictionary and scoring
 
@@ -57,6 +57,8 @@ Statistics are derived from unique saved individual attempts, official daily res
 
 ### Accessibility and feedback
 
-The default look is unchanged. Settings offer Standard, Large and Extra large text, high contrast in every theme, reduced motion (the operating system preference is always respected), and optional sound and vibration, both off by default. Unsupported feedback is disabled; some browsers or device settings may suppress feedback. Short sounds use synthesized Web Audio tones, with no audio assets or network calls. Puzzles retain a compact, single-line word editor.
+The default look is unchanged. Settings offer System, Light, Black (neutral OLED-black), Forest (the original green dark palette) and Custom themes. Custom colours are independently selectable for the background, main text, button fill and button text, with a scoped preview and contrast validation before applying. Supporting colours and visible button borders are derived automatically; high contrast temporarily takes priority without deleting the chosen colours. Settings also offer Standard, Large and Extra large text, high contrast in every theme, reduced motion (the operating system preference is always respected), and optional sound and vibration, both off by default. Unsupported feedback is disabled; some browsers or device settings may suppress feedback. Short sounds use synthesized Web Audio tones, with no audio assets or network calls. Puzzles retain a compact, single-line word editor.
 
 Keyboard users can Tab to the selected letter, use Left/Right or Home/End to select a position, type a replacement, press Enter to submit, Backspace/Delete to restore, or Escape to reset the draft. Tab moves to the other game controls, and Enter/Space activate focused buttons normally outside the editor. Confirmation dialogs use native modal focus containment and Escape cancellation. Page navigation moves focus to the new heading or game editor; live messages announce accepted moves and validation feedback. Text and non-colour cues remain visible without sound or vibration. This is an accessibility improvement, not a claim of complete WCAG conformance or testing with every assistive technology.
+
+Official daily attempts warn explicitly before giving up or starting another puzzle: the official result remains Attempted and cannot earn a streak; later retries are practice. Cancelling the warning preserves the active attempt.

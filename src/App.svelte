@@ -4,13 +4,17 @@ import { LEVELS, distance, friendlyRoute, hintRoute, makeLookup, validateMove, r
 import { loadState,saveState,loadWordReports,saveWordReports } from './storage.js';
 import { mergeDefinitions } from './definitions.js';
 import Stats from './Stats.svelte';
+import ThemeEditor from './ThemeEditor.svelte';
+import { THEME_OPTIONS,CUSTOM_DEFAULT,normalizeThemeSettings,resolveTheme } from './themes.js';
 import { retainRecords } from './stats.js';
 import { ACCESSIBILITY_DEFAULTS,normalizeAccessibility,gameKeyAction,createFeedback } from './accessibility.js';
 import { REPORT_REASONS, REPORT_NOTE_LIMIT, validReportWord, reasonForRejection, hintedWord, createWordReport, normalizeWordReports, addWordReport, reportFormUrl } from './reports.js';
 
 let data=null, defs=null, lookup={}, screen='menu', loading=true, error='', saveError='', dictionaryNotice='', offlineReady=false;
-const defaultSettings=()=>({theme:'system',keyboard:true,history:false,dictionaryRules:DEFAULT_RULES,...ACCESSIBILITY_DEFAULTS});
+const defaultSettings=()=>({theme:'system',customPalette:{...CUSTOM_DEFAULT},keyboard:true,history:false,dictionaryRules:DEFAULT_RULES,...ACCESSIBILITY_DEFAULTS});
 const gameFeedback=createFeedback();
+const schemeQuery=matchMedia('(prefers-color-scheme: dark)');
+let systemDark=schemeQuery.matches;
 let today=localDate(), now=Date.now(), settings=defaultSettings(), records=[], session=null, match=null, trial=null, endlessResult=null;
 let selected=0, chosenLength='auto', endlessStyle='fixed', duration=120, matchStyle='score', matchRounds=3, player1='Player 1',player2='Player 2';
 let current='',draft='',cursor=0,feedback='',historyOpen=false,result=null,review=null, archiveDate=today, setupMode='endless', pending=null,confirmText='';
@@ -28,12 +32,19 @@ $: elapsed=session?Math.max(0,Math.floor(((session.ended||now)-session.started)/
 $: remaining=trial?Math.max(0,Math.ceil((trial.deadline-now)/1000)):0;
 $: customWordCount=data?Object.values(data.graphs).reduce((sum,g)=>sum+g.words.filter((w,i)=>wordAllowed(g,i,settings.dictionaryRules)).length,0):0;
 $: dailyCompleted=records.filter(r=>r.mode==='daily'&&r.date===today&&r.official&&r.solved).length;
-$: if(settings){document.documentElement.dataset.theme=settings.theme;document.documentElement.dataset.textSize=settings.textSize;document.documentElement.dataset.contrast=settings.contrast?'high':'standard';document.documentElement.dataset.reduceMotion=settings.reducedMotion?'true':'false';document.documentElement.style.colorScheme=settings.theme==='system'?'light dark':settings.theme;document.querySelector('meta[name=theme-color]')?.setAttribute('content',settings.theme==='dark'||(settings.theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches)?'#20251f':'#f6f4ed');}
+$: applyAppearance(settings,systemDark);
+function applyAppearance(s,dark){
+ const root=document.documentElement,{palette,scheme}=resolveTheme(s,dark);
+ root.dataset.theme=s.theme;root.dataset.textSize=s.textSize;root.dataset.contrast=s.contrast?'high':'standard';root.dataset.reduceMotion=s.reducedMotion?'true':'false';
+ root.style.colorScheme=scheme;
+ for(const [name,value] of Object.entries(palette))root.style.setProperty('--'+name,value);
+ document.querySelector('meta[name=theme-color]')?.setAttribute('content',palette.bg);
+}
 $: lengths=data?[...new Set(data.pools[selected]?.map(p=>p.length)||[])].sort((a,b)=>a-b):[];
 $: if(chosenLength!=='auto'&&lengths.length&&!lengths.includes(Number(chosenLength)))chosenLength='auto';
 function snapshot(){return {settings,records,session,match,trial,recent,endlessResult};}
 function loadProgress(s){
- settings={...defaultSettings(),...s.settings,...normalizeAccessibility(s.settings),dictionaryRules:normalizeRules(s.settings?.dictionaryRules)};records=retainRecords(s.records||[]);session=s.session||null;match=s.match||null;trial=s.trial||null;recent=s.recent||[];endlessResult=s.endlessResult||null;
+ settings={...defaultSettings(),...s.settings,...normalizeThemeSettings(s.settings),...normalizeAccessibility(s.settings),dictionaryRules:normalizeRules(s.settings?.dictionaryRules)};records=retainRecords(s.records||[]);session=s.session||null;match=s.match||null;trial=s.trial||null;recent=s.recent||[];endlessResult=s.endlessResult||null;
  records=records.map(r=>r.mode==='trial-summary'?{...r,totalPoints:trialPoints(r,records)}:r);
  if(trial)trial={...trial,totalPoints:trialPoints(trial,records),dictionary:trial.dictionary===data.version?data.version:'mixed'};
  if(session?.mode==='endless')session={...session,series:restoreSeries(session,records)};
@@ -67,9 +78,10 @@ onMount(()=>{
  let t=setInterval(()=>{now=Date.now();today=localDate();if(trial&&trial.deadline<=now)finishTrial();},250);
  const install=e=>{e.preventDefault();installPrompt=e;};
  window.addEventListener('beforeinstallprompt',install);
+ const schemeChanged=e=>systemDark=e.matches;schemeQuery.addEventListener('change',schemeChanged);
  const network=()=>online=navigator.onLine;window.addEventListener('online',network);window.addEventListener('offline',network);
  const vis=()=>{if(document.visibilityState==='hidden')persist();};document.addEventListener('visibilitychange',vis);
- return()=>{alive=false;gameFeedback.close();clearInterval(t);window.removeEventListener('beforeinstallprompt',install);window.removeEventListener('online',network);window.removeEventListener('offline',network);document.removeEventListener('visibilitychange',vis);};
+ return()=>{alive=false;gameFeedback.close();schemeQuery.removeEventListener('change',schemeChanged);clearInterval(t);window.removeEventListener('beforeinstallprompt',install);window.removeEventListener('online',network);window.removeEventListener('offline',network);document.removeEventListener('visibilitychange',vis);};
 });
 async function focusScreen(next){
  await tick();
@@ -90,7 +102,7 @@ function begin(puzzle,mode,extra={}){
 }
 function abandonCurrent(action){
  if(!session&&!trial&&!match&&!endlessResult){action();return;}
- ask('End the current session and start a new one? Your completed results stay saved.',()=>{
+ ask(session?.mode==='daily'&&session.official?'Starting a new puzzle will end your only official attempt for this daily puzzle. It will be marked Attempted and will not count towards your streak. You can replay it as practice, but the official result cannot be changed.':'End the current session and start a new one? Your completed results stay saved.',()=>{
   if(session?.mode==='daily'&&session.official)record(false,'abandoned');
   if(trial)finishTrial(false);
   session=null;match=null;trial=null;endlessResult=null;persist();action();
@@ -181,7 +193,7 @@ function completePuzzle(){
 }
 function giveUp(){
  if(session.mode==='trial'){skipTrial();return;}
- ask(session.mode==='pass'?'Concede this round?':'Give up this puzzle and reveal an optimal route?',()=>{
+ ask(session.mode==='pass'?'Concede this round?':session.mode==='daily'&&session.official?'Giving up ends your only official attempt for this daily puzzle. It will be marked Attempted and will not count towards your streak. You can replay it as practice, but the official result cannot be changed. You can review a shortest route afterwards.':'Give up this puzzle and reveal an optimal route?',()=>{
   if(session.mode==='pass'){
    if(session.duel){finishRound(1-session.turn,'Opponent conceded');return;}
    completeMatchAttempt(false);return;
@@ -359,7 +371,7 @@ async function install(){if(installPrompt){await installPrompt.prompt();installP
  <button class="back" onclick={menu}>← Home</button><h1 class="page-title">Your stats</h1>
  <Stats {records} {today} dictionaryVersion={data.version} bind:active={statsTab} onReview={openReview} onArchive={date=>{archiveDate=date;navigate('archive');}}/>
 {:else if screen==='settings'}
- <button class="back" onclick={menu}>← Home</button><h1 class="page-title">Settings</h1><section class="panel config"><h2>Appearance</h2><label class="field">Theme <select aria-label="Theme" value={settings.theme} onchange={e=>changeSetting('theme',e.target.value)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><label class="field">Text size <select aria-label="Text size" value={settings.textSize} onchange={e=>changeSetting('textSize',e.target.value)}><option value="standard">Standard</option><option value="large">Large</option><option value="extra-large">Extra large</option></select></label><label class="toggle">High contrast <input type="checkbox" checked={settings.contrast} onchange={e=>changeSetting('contrast',e.target.checked)}/></label><label class="toggle">Reduce motion <input type="checkbox" checked={settings.reducedMotion} onchange={e=>changeSetting('reducedMotion',e.target.checked)}/></label><label class="toggle">On-screen keyboard <input type="checkbox" checked={settings.keyboard} onchange={e=>changeSetting('keyboard',e.target.checked)}/></label><label class="toggle">Expand history in game <input type="checkbox" checked={settings.history} onchange={e=>changeSetting('history',e.target.checked)}/></label></section>
+ <button class="back" onclick={menu}>← Home</button><h1 class="page-title">Settings</h1><section class="panel config"><h2>Appearance</h2><label class="field">Theme <select aria-label="Theme" value={settings.theme} onchange={e=>changeSetting('theme',e.target.value)}>{#each THEME_OPTIONS as [id,label]}<option value={id}>{label}</option>{/each}</select></label>{#if settings.theme==='custom'}<ThemeEditor saved={settings.customPalette} highContrast={settings.contrast} onSave={palette=>changeSetting('customPalette',palette)}/>{/if}<label class="field">Text size <select aria-label="Text size" value={settings.textSize} onchange={e=>changeSetting('textSize',e.target.value)}><option value="standard">Standard</option><option value="large">Large</option><option value="extra-large">Extra large</option></select></label><label class="toggle">High contrast <input type="checkbox" checked={settings.contrast} onchange={e=>changeSetting('contrast',e.target.checked)}/></label><label class="toggle">Reduce motion <input type="checkbox" checked={settings.reducedMotion} onchange={e=>changeSetting('reducedMotion',e.target.checked)}/></label><label class="toggle">On-screen keyboard <input type="checkbox" checked={settings.keyboard} onchange={e=>changeSetting('keyboard',e.target.checked)}/></label><label class="toggle">Expand history in game <input type="checkbox" checked={settings.history} onchange={e=>changeSetting('history',e.target.checked)}/></label></section>
  <section class="panel config"><h2>Feedback</h2><label class="toggle">Sound effects <input type="checkbox" checked={settings.sound} disabled={!gameFeedback.supportsSound} onchange={e=>changeSetting('sound',e.target.checked)}/></label><label class="toggle">Vibration <input type="checkbox" checked={settings.haptics} disabled={!gameFeedback.supportsHaptics} onchange={e=>changeSetting('haptics',e.target.checked)}/></label>{#if !gameFeedback.supportsHaptics}<p class="muted">Vibration is not supported in this browser.</p>{/if}{#if !gameFeedback.supportsSound}<p class="muted">Sound effects are not supported in this browser.</p>{/if}</section>
  <section class="panel config"><h2>Progress & backup</h2><p class="muted">Progress is saved on this device. Google Drive sync is planned; manual backup is available now.</p><button class="secondary" onclick={downloadBackup}>Export backup</button><label class="secondary file-button">Import backup<input type="file" accept=".json,application/json" onchange={restoreBackup}/></label><button class="secondary" onclick={install}>{installPrompt?'Install Worddrift':'Add to home screen'}</button><button class="textbutton danger" onclick={()=>ask('Delete all local progress and settings?',()=>{settings=defaultSettings();records=[];session=null;trial=null;match=null;endlessResult=null;recent=[];dictionaryNotice='';persist();feedback='Local progress reset.';})}>Reset progress</button></section>
  <section class="panel config"><h2>Dictionary</h2><p class="muted">{customWordCount.toLocaleString()} permitted words in custom games. Regional spellings, rare and scientific words remain included.</p>
