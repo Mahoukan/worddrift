@@ -47,6 +47,6 @@ Use **Report a word** in the game for dictionary issues. For bugs or suggestions
 
 ## Licence
 
-Copyright © 2026 Mahoukan. Free for personal and non-commercial educational use. Commercial use, paid distribution and public rehosting require written permission. See the [licence](LICENSE) for details.
+Copyright © 2026 Mahoukan. Licensed under the [PolyForm Strict License 1.0.0](LICENSE). Free for personal and other permitted non-commercial uses, including educational institutions. Commercial uses outside the licence, modifications and redistribution require separate permission. Sharing the game link is welcome. See [NOTICE](NOTICE).
 
 Dictionary data, definitions, fonts and other third-party components retain their own licences. Full [dictionary attribution](https://mahoukan.github.io/worddrift/data/DICTIONARY-SOURCES.txt) is included with the game.

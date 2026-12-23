@@ -461,8 +461,8 @@ async function install(){if(installPrompt){await installPrompt.prompt();installP
   <p>A word puzzle by Mahoukan. Change one letter at a time to find your way from one word to another.</p>
   <p>Free to play, without ads or a required account. Progress is stored on your device, with optional Google Drive backup.</p>
   <dl class="about-details"><div><dt>Version</dt><dd>{APP_VERSION}</dd></div><div><dt>Dictionary</dt><dd>{data.version}</dd></div></dl>
-  <h2>Licence</h2><p>Copyright © 2026 Mahoukan. Free for personal and non-commercial educational use. Other uses require permission.</p>
-  <div class="about-links"><a href="./terms.html">Terms of use</a><a href="./license.txt">Full licence</a><a href="./privacy.html">Privacy policy</a></div>
+  <h2>Licence</h2><p>Copyright © 2026 Mahoukan. PolyForm Strict License 1.0.0. Free for personal and other permitted non-commercial uses, including education.</p>
+  <div class="about-links"><a href="./terms.html">Terms of use</a><a href="./license.txt">Full licence</a><a href="./notice.txt">Copyright and notices</a><a href="./privacy.html">Privacy policy</a></div>
   <h2>Credits &amp; feedback</h2><p>Dictionary data and third-party components retain their own licences.</p>
   <div class="about-links"><a href="./data/DICTIONARY-SOURCES.txt">Dictionary sources</a><a href="./licenses/newsreader-OFL.txt">Newsreader font</a><a href="./licenses/source-sans-3-OFL.txt">Source Sans 3 font</a><a href="./licenses/svelte-MIT.txt">Svelte licence</a><a href="https://github.com/Mahoukan/worddrift" target="_blank" rel="noreferrer">Project on GitHub ↗</a><button class="textbutton" onclick={()=>openWordReport()}>Report a word</button></div>
  </section>

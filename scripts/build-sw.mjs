@@ -5,6 +5,7 @@ for(const name of ['graph.json','definitions.json','wiktionary-definitions.json'
 fs.mkdirSync(path.join(dir,'licenses'),{recursive:true});
 for(const family of ['newsreader','source-sans-3'])fs.copyFileSync('node_modules/@fontsource-variable/'+family+'/LICENSE',path.join(dir,'licenses',family+'-OFL.txt'));
 fs.copyFileSync('LICENSE',path.join(dir,'license.txt'));
+fs.copyFileSync('NOTICE',path.join(dir,'notice.txt'));
 fs.copyFileSync('node_modules/svelte/LICENSE.md',path.join(dir,'licenses','svelte-MIT.txt'));
 const files=[];function visit(d){for(const item of fs.readdirSync(d,{withFileTypes:true})){const p=path.join(d,item.name);if(item.isDirectory())visit(p);else if(item.name!=='sw.js')files.push(p);}}visit(dir);
 const h=createHash('sha256');for(const p of files.sort()){h.update(p);h.update(fs.readFileSync(p));}const version=h.digest('hex').slice(0,12);

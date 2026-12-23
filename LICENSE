@@ -1,56 +1,93 @@
-Worddrift Personal and Educational Use Licence
-Copyright © 2026 Mahoukan
+# PolyForm Strict License 1.0.0
 
-1. Scope
+<https://polyformproject.org/licenses/strict/1.0.0>
 
-This licence applies to the original Worddrift code, design, artwork,
-documentation and other materials for which Mahoukan holds rights.
-Third-party dictionaries, definitions, fonts, libraries and other
-components retain their respective licences. Nothing in this licence
-restricts rights already granted by those licences or by applicable law.
+## Acceptance
 
-2. Permitted use
+In order to get any license under these terms, you must agree
+to them as both strict obligations and conditions to all
+your licenses.
+## Copyright License
 
-You may use, download and install Worddrift free of charge for your own
-personal, non-commercial use or for non-commercial educational use.
-Teachers and students may use it in ordinary classroom and study
-activities, including at fee-paying schools, provided Worddrift itself
-is not sold, separately charged for, or used as a paid product.
+The licensor grants you a copyright license for the software
+to do everything you might do with the software that would
+otherwise infringe the licensor's copyright in it for any
+permitted purpose, other than distributing the software or
+making changes or new works based on the software.
+## Patent License
 
-You may make copies and private modifications as needed for those
-purposes. You may share copies with students and educators for their
-permitted classroom use, provided this licence, the copyright notice
-and applicable third-party notices remain intact.
+The licensor grants you a patent license for the software that
+covers patent claims the licensor can license, or becomes able
+to license, that you would infringe by using the software.
 
-3. Permission required
+## Noncommercial Purposes
 
-Any other use requires prior written permission from Mahoukan. In
-particular, you may not sell Worddrift or its original materials, charge
-for access, place it behind a paywall, monetise it through advertising,
-subscriptions or in-app purchases, include it in a commercial product
-or paid client project, or publicly redistribute or rehost modified or
-unmodified copies without permission.
+Any noncommercial purpose is a permitted purpose.
+## Personal Uses
 
-You may freely share a link to the official Worddrift website. This
-licence does not grant permission to use the Worddrift name, logo or
-branding to imply endorsement or affiliation.
+Personal use for research, experiment, and testing for
+the benefit of public knowledge, personal study, private
+entertainment, hobby projects, amateur pursuits, or religious
+observance, without any anticipated commercial application,
+is use for a permitted purpose.
+## Noncommercial Organizations
 
-4. Notices and other rights
+Use by any charitable organization, educational institution,
+public research organization, public safety or health
+organization, environmental protection organization,
+or government institution is use for a permitted purpose
+regardless of the source of funding or obligations resulting
+from the funding.
 
-Keep the copyright and third-party attribution notices intact in any
-permitted copy. All rights not expressly granted are reserved. This
-licence does not restrict fair dealing, fair use or other rights
-available under applicable law.
+## Fair Use
 
-5. No warranty
+You may have "fair use" rights for the software under the
+law. These terms do not limit them.
+## No Other Rights
 
-Worddrift is provided as is, without warranties to the extent permitted
-by applicable law. Nothing in these terms excludes rights or remedies
-that cannot lawfully be excluded.
+These terms do not allow you to sublicense or transfer any of
+your licenses to anyone else, or prevent the licensor from
+granting licenses to anyone else.  These terms do not imply
+any other licenses.
+## Patent Defense
 
-6. Permission and questions
+If you make any written claim that the software infringes or
+contributes to infringement of any patent, your patent license
+for the software granted under these terms ends immediately. If
+your company makes such a claim, your patent license ends
+immediately for work on behalf of your company.
+## Violations
 
-Contact Mahoukan through the Worddrift repository:
-https://github.com/Mahoukan/worddrift
+The first time you are notified in writing that you have
+violated any of these terms, or done anything with the software
+not covered by your licenses, your licenses can nonetheless
+continue if you come into full compliance with these terms,
+and take practical steps to correct past violations, within
+32 days of receiving notice.  Otherwise, all your licenses
+end immediately.
+## No Liability
 
-Official website: https://mahoukan.github.io/worddrift/
+***As far as the law allows, the software comes as is, without
+any warranty or condition, and the licensor will not be liable
+to you for any damages arising out of these terms or the use
+or nature of the software, under any kind of legal claim.***
+## Definitions
+
+The **licensor** is the individual or entity offering these
+terms, and the **software** is the software the licensor makes
+available under these terms.
+
+**You** refers to the individual or entity agreeing to these
+terms.
+**Your company** is any legal entity, sole proprietorship,
+or other kind of organization that you work for, plus all
+organizations that have control over, are under the control of,
+or are under common control with that organization.  **Control**
+means ownership of substantially all the assets of an entity,
+or the power to direct its management and policies by vote,
+contract, or otherwise.  Control can be direct or indirect.
+**Your licenses** are all the licenses granted to you for the
+software under these terms.
+
+**Use** means anything you do with the software requiring one
+of your licenses.

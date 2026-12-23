@@ -230,6 +230,8 @@ with sync_playwright() as p:
  policy.goto(URL+'terms.html',wait_until='domcontentloaded')
  expect(policy.get_by_role('heading',name='Terms of use',exact=True)).to_be_visible()
  policy.goto(URL+'license.txt',wait_until='domcontentloaded')
+ expect(policy.locator('body')).to_contain_text('PolyForm Strict License 1.0.0')
+ policy.goto(URL+'notice.txt',wait_until='domcontentloaded')
  expect(policy.locator('body')).to_contain_text('2026 Mahoukan')
  policy.close()
  assert not errors,errors

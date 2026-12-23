@@ -8,8 +8,10 @@ test('release version, licence and changelog agree',()=>{
  assert.equal(pkg.version,lock.packages[''].version);
  assert.equal(pkg.license,'SEE LICENSE IN LICENSE');
  assert.match(fs.readFileSync('CHANGELOG.md','utf8'),new RegExp(pkg.version.replaceAll('.','\\.')));
- assert.match(fs.readFileSync('LICENSE','utf8'),/Copyright © 2026 Mahoukan/);
- assert.match(fs.readFileSync('LICENSE','utf8'),/retain their respective licences/);
+ assert.match(fs.readFileSync('LICENSE','utf8'),/^# PolyForm Strict License 1\.0\.0/);
+ assert.match(fs.readFileSync('NOTICE','utf8'),/Copyright © 2026 Mahoukan/);
+ assert.match(fs.readFileSync('NOTICE','utf8'),/retain their respective licences/);
+ assert.match(fs.readFileSync('LICENSE','utf8'),/other than distributing the software or\s+making changes or new works/);
 });
 test('PWA manifest has correctly sized icon files',()=>{
  const manifest=json('public/manifest.webmanifest');
@@ -34,6 +36,8 @@ test('public pages link to the local terms/privacy and attribution',()=>{
  assert.match(privacy,/drive\.appdata/);
  assert.match(privacy,/href="\.\/terms\.html"/);
  assert.match(terms,/href="\.\/license\.txt"/);
+ assert.match(terms,/href="\.\/notice\.txt"/);
+ assert.match(terms,/PolyForm Strict License 1\.0\.0/);
  assert.match(terms,/href="\.\/privacy\.html"/);
  assert.match(terms,/href="\.\/data\/DICTIONARY-SOURCES\.txt"/);
 });

@@ -30,4 +30,4 @@ Test with another account after publishing. Verify backup, restore, account swit
 
 ## Licence
 
-The original app uses the personal and educational use licence in `LICENSE`. Do not relicense third-party data or dependencies. Confirm any commercial requests with Mahoukan.
+The original app uses the PolyForm Strict License 1.0.0 in `LICENSE`; copyright and scope are in `NOTICE`. Do not relicense third-party data or dependencies. Refer requests for uses outside the licence to Mahoukan.

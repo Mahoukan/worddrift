@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0-beta.2 — 23 December 2026
+
+- Adopt the standard PolyForm Strict License 1.0.0 for the original app. Third-party licences are unchanged.
+
 ## 1.0.0-beta.1 — 23 December 2026
 
 First public-beta candidate.
