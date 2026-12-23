@@ -29,10 +29,10 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 300px; min-height: 100dvh; }
-button,input,select { color: inherit; font: inherit; }
+button,input,select,textarea { color: inherit; font: inherit; }
 button { touch-action: manipulation; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 button:disabled { cursor: default; opacity: .38; }
-button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 3px;
 }
 button { transition: background-color .12s, color .12s; }
@@ -340,3 +340,27 @@ nav button:hover,.textbutton:hover,.back:hover { color: var(--ink); text-decorat
 
 .end-session { justify-self: center; color: var(--muted); }
 .result-page h1,.match-score strong { overflow-wrap: anywhere; }
+
+
+/* Word reporting uses the same restrained editorial style as the game. */
+.report-link { border: 0; background: transparent; color: var(--muted); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; padding: 0 5px; min-height: 32px; }
+.report-link:hover { color: var(--ink); }
+.definition .report-link { margin-left: 3px; }
+.rejection-report { display: block; margin: 0 auto; color: var(--accent); min-height: 28px; }
+.report-dialog { color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; width: min(calc(100% - 30px),460px); max-height: calc(100dvh - 30px); padding: 24px; overflow: auto; }
+.report-dialog::backdrop { background: #161c169f; }
+.report-dialog h2 { font: 500 1.8rem var(--serif); margin: 0 0 16px; }
+.report-form,.report-dialog-actions { display: grid; gap: 14px; }
+.report-dialog-actions { margin-top: 20px; }
+.report-form .field textarea { resize: vertical; min-height: 88px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 3px; background: var(--surface); width: 100%; }
+.report-form p { margin: 0; }
+.report-context { font-size: 12px; }
+.report-dialog a,.saved-report a { text-decoration: none; }
+.report-intro { overflow-wrap: anywhere; }
+.saved-report { border-top: 1px solid var(--line); padding: 14px 0 0; display: grid; gap: 9px; }
+.report-summary strong { display: block; font: 500 1.5rem var(--serif); }
+.report-summary small { color: var(--muted); display: block; }
+.saved-report p { overflow-wrap: anywhere; white-space: pre-wrap; font-size: 15px; }
+.report-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.report-actions .secondary { font-size: 14px; min-height: 40px; }
+.report-actions .textbutton { font-size: 14px; }

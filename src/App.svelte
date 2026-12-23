@@ -1,14 +1,18 @@
 <script>
-import { onMount } from 'svelte';
+import { onMount, tick } from 'svelte';
 import { LEVELS, distance, friendlyRoute, hintRoute, makeLookup, validateMove, rating, score, pickPuzzle, dailyPuzzle, localDate, timeText, getDailyStreak, pointsForScore, pointsForRecord, emptySeries, addToSeries, restoreSeries, trialPoints, compareTrials, matchTotals, matchWinner, migratePuzzle, CATEGORY, DEFAULT_RULES, normalizeRules, wordAllowed, rulesLabel } from './engine.js';
-import { loadState,saveState } from './storage.js';
+import { loadState,saveState,loadWordReports,saveWordReports } from './storage.js';
 import { mergeDefinitions } from './definitions.js';
+import { REPORT_REASONS, REPORT_NOTE_LIMIT, validReportWord, reasonForRejection, hintedWord, createWordReport, normalizeWordReports, addWordReport, reportFormUrl } from './reports.js';
 
 let data=null, defs=null, lookup={}, screen='menu', loading=true, error='', saveError='', dictionaryNotice='', offlineReady=false;
 let today=localDate(), now=Date.now(), settings={theme:'system',keyboard:true,history:false,dictionaryRules:DEFAULT_RULES}, records=[], session=null, match=null, trial=null, endlessResult=null;
 let selected=0, chosenLength='auto', endlessStyle='fixed', duration=120, matchStyle='score', matchRounds=3, player1='Player 1',player2='Player 2';
 let current='',draft='',cursor=0,feedback='',historyOpen=false,result=null,review=null, archiveDate=today, setupMode='endless', pending=null,confirmText='';
 let recent=[], installPrompt=null;
+let wordReports=[],reportEditor=null,reportDialog,reportSaved=null,reportBusy=false,reportError='',reportOpened=false,online=navigator.onLine;
+$: rejectionReason=reasonForRejection(feedback);
+$: suggestedReportWord=hintedWord(feedback);
 const keyRows=['QWERTYUIOP','ASDFGHJKL','ZXCVBNM'];
 const modes=[{id:'endless',title:'Endless',desc:'Untimed puzzles'},{id:'trial',title:'Time trial',desc:'Solve against the clock'},{id:'pass',title:'Pass & play',desc:'Two players, one device'}];
 $: graph=session&&data?data.graphs[session.puzzle.length]:null;
@@ -47,9 +51,9 @@ onMount(()=>{
  let alive=true;
  (async()=>{try{
   const base=new URL(import.meta.env.BASE_URL,document.baseURI);
-  const [g,d,wiki,s]=await Promise.all([fetch(new URL('data/graph.json',base)).then(r=>{if(!r.ok)throw Error('Dictionary unavailable');return r.json();}),fetch(new URL('data/definitions.json',base)).then(r=>{if(!r.ok)throw Error('Definitions unavailable');return r.json();}),fetch(new URL('data/wiktionary-definitions.json',base)).then(r=>{if(!r.ok)throw Error('Supplemental definitions unavailable');return r.json();}),loadState()]);
+  const [g,d,wiki,s,storedReports]=await Promise.all([fetch(new URL('data/graph.json',base)).then(r=>{if(!r.ok)throw Error('Dictionary unavailable');return r.json();}),fetch(new URL('data/definitions.json',base)).then(r=>{if(!r.ok)throw Error('Definitions unavailable');return r.json();}),fetch(new URL('data/wiktionary-definitions.json',base)).then(r=>{if(!r.ok)throw Error('Supplemental definitions unavailable');return r.json();}),loadState(),loadWordReports()]);
   if(!alive)return;if(g.version!==d.version)throw Error('Dictionary files are updating. Please try again.');data=g;defs=mergeDefinitions(d,wiki);for(const [len,g] of Object.entries(data.graphs))lookup[len]=makeLookup(g);
-  if(s)loadProgress(s);
+  if(s)loadProgress(s);wordReports=normalizeWordReports(storedReports);
   hydrateGame();loading=false;if(dictionaryNotice)persist();
   if(trial&&trial.deadline<=Date.now())finishTrial();
   if('serviceWorker' in navigator)navigator.serviceWorker.ready.then(()=>{offlineReady=true;});
@@ -57,8 +61,9 @@ onMount(()=>{
  let t=setInterval(()=>{now=Date.now();today=localDate();if(trial&&trial.deadline<=now)finishTrial();},250);
  const install=e=>{e.preventDefault();installPrompt=e;};
  window.addEventListener('beforeinstallprompt',install);
+ const network=()=>online=navigator.onLine;window.addEventListener('online',network);window.addEventListener('offline',network);
  const vis=()=>{if(document.visibilityState==='hidden')persist();};document.addEventListener('visibilitychange',vis);
- return()=>{alive=false;clearInterval(t);window.removeEventListener('beforeinstallprompt',install);document.removeEventListener('visibilitychange',vis);};
+ return()=>{alive=false;clearInterval(t);window.removeEventListener('beforeinstallprompt',install);window.removeEventListener('online',network);window.removeEventListener('offline',network);document.removeEventListener('visibilitychange',vis);};
 });
 function navigate(next){screen=next;feedback='';window.scrollTo({top:0,behavior:'instant'});}
 function menu(){persist();navigate('menu');}
@@ -111,7 +116,7 @@ function typeLetter(letter){
  draft=draft.slice(0,cursor)+letter+draft.slice(cursor+1);cursor=Math.min(draft.length-1,cursor+1);feedback='';
 }
 function backspace(){if(!session)return;let i=cursor;if(draft[i]===current[i]&&i>0)i--;draft=draft.slice(0,i)+current[i]+draft.slice(i+1);cursor=i;feedback='';}
-function keydown(e){if(screen!=='game'||pending||e.ctrlKey||e.metaKey||e.altKey||['INPUT','TEXTAREA','SELECT','BUTTON'].includes(e.target?.tagName)&&e.key===' ')return;if(/^[a-z]$/i.test(e.key)){e.preventDefault();typeLetter(e.key.toUpperCase());}else if(e.key==='Enter'){e.preventDefault();submit();}else if(e.key==='Backspace'||e.key==='Delete'){e.preventDefault();backspace();}else if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();cursor=Math.min(draft.length-1,Math.max(0,cursor+(e.key==='ArrowLeft'?-1:1)));}}
+function keydown(e){if(screen!=='game'||pending||reportEditor||e.ctrlKey||e.metaKey||e.altKey||['INPUT','TEXTAREA','SELECT','BUTTON'].includes(e.target?.tagName)&&e.key===' ')return;if(/^[a-z]$/i.test(e.key)){e.preventDefault();typeLetter(e.key.toUpperCase());}else if(e.key==='Enter'){e.preventDefault();submit();}else if(e.key==='Backspace'||e.key==='Delete'){e.preventDefault();backspace();}else if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();cursor=Math.min(draft.length-1,Math.max(0,cursor+(e.key==='ArrowLeft'?-1:1)));}}
 function submit(){
  if(!session||!graph)return;
  if(trial&&Date.now()>=trial.deadline){finishTrial();return;}
@@ -205,6 +210,44 @@ function openReview(r){review=r;navigate('review');}
 function shareResult(){if(!result?.puzzle)return;const r=result;const txt='Worddrift · '+LEVELS[r.puzzle.difficulty]+' '+r.date+'\n'+(r.solved?rating(r.score)+' · '+r.moves+' moves'+(r.hints?' + '+r.hints+' '+(r.hints===1?'hint':'hints'):''):'Unsolved')+' · '+timeText(r.seconds)+'\n'+(r.mode==='endless'?pointsForRecord(r)+' points · ':'')+'Goal: '+(r.puzzle.reference+2)+'\n'+window.location.href.split('#')[0];if(navigator.share)navigator.share({text:txt}).catch(()=>{});else navigator.clipboard?.writeText(txt).then(()=>feedback='Copied to clipboard.').catch(()=>feedback='Could not copy result.');}
 function changeDictionaryRule(bit,value){const rules=normalizeRules(settings.dictionaryRules);changeSetting('dictionaryRules',value?rules|bit:rules&~bit);}
 function changeSetting(name,value){settings={...settings,[name]:value};persist();}
+async function openWordReport(word='',reason=REPORT_REASONS[0],rules=settings.dictionaryRules){
+ if(!data||reportEditor||reportBusy)return;
+ reportEditor={word:word.toLowerCase(),reason,version:data.version,settings:rulesLabel(rules),note:''};
+ reportSaved=null;reportOpened=false;reportError='';
+ await tick();
+ reportDialog?.showModal();
+}
+function closeWordReport(){
+ if(reportBusy)return;
+ reportDialog?.close();reportEditor=null;reportSaved=null;reportOpened=false;reportError='';
+}
+function reportDialogClosed(){if(!reportBusy){reportEditor=null;reportSaved=null;reportOpened=false;reportError='';}}
+async function saveReport(e){
+ e.preventDefault();
+ if(reportBusy||!reportEditor)return;
+ reportBusy=true;reportError='';
+ try{
+  const added=addWordReport(wordReports,createWordReport(reportEditor));
+  await saveWordReports(added.reports);wordReports=added.reports;reportSaved=added.report;
+ }catch(err){reportError=err.message||'Could not save this report.';}
+ finally{reportBusy=false;}
+}
+async function removeWordReport(id,submitted=false){
+ if(reportBusy)return;
+ reportBusy=true;reportError='';
+ try{
+  const remaining=wordReports.filter(r=>r.id!==id);
+  await saveWordReports(remaining);wordReports=remaining;
+  if(reportSaved?.id===id){reportBusy=false;closeWordReport();}
+  if(screen==='reports')feedback=submitted?'Report marked submitted on this device.':'Saved report removed.';
+ }catch(err){reportError=err.message||'Could not update saved reports.';}
+ finally{reportBusy=false;}
+}
+function requestRemoveReport(id){ask('Remove this saved report from this device? This does not change any Google Form response.',()=>removeWordReport(id));}
+function exportWordReports(){
+ const blob=new Blob([JSON.stringify({schema:'worddrift-word-reports-v1',reports:wordReports},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+ a.href=url;a.download='worddrift-word-reports-'+today+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
 function downloadBackup(){const blob=new Blob([JSON.stringify({version:1,...snapshot()},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='worddrift-backup-'+today+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 async function restoreBackup(e){try{const obj=JSON.parse(await e.target.files?.[0]?.text());if(obj.version!==1||!Array.isArray(obj.records)||!obj.settings)throw Error();ask('Replace local progress with this backup?',()=>{loadProgress(obj);hydrateGame();persist();feedback='Backup restored.';});}catch{feedback='This is not a valid Worddrift backup.';}e.target.value='';}
 async function install(){if(installPrompt){await installPrompt.prompt();installPrompt=null;}else feedback='Open your browser menu and choose Install app or Add to Home Screen.';}
@@ -253,10 +296,10 @@ function trialGroups(){const groups=new Map();for(const r of records.filter(r=>r
  <div class="word-section"><span class="word-label">Target</span><div class="target-word" style="--n:{session.puzzle.length}">{session.puzzle.target.toLowerCase()}</div></div>
  <div class="drift-line" aria-hidden="true">↓</div>
  <div class="word-section"><span class="word-label">Current word</span><div class="word-editor" style="--n:{session.puzzle.length}" role="group" aria-label="Edit one letter">{#each draft.split('') as char,i}<button aria-label={'Letter '+(i+1)+': '+char} aria-pressed={cursor===i} class="letter" class:selected={cursor===i} class:changed={char!==current[i]} onclick={()=>selectTile(i)}>{char.toLowerCase()}</button>{/each}</div></div>
- <div class="definition">{#if draft!==current}<span class="accepted-label">{current.toLowerCase()} · </span>{/if}{#if definition}<span class="part">{definition.pos}</span><p>{definition.text}</p>{#if definition.source==='wiktionary'}<a class="definition-source" href={'https://en.wiktionary.org/wiki/'+encodeURIComponent(current.toLowerCase())+'#English'} target="_blank" rel="noopener noreferrer">Wiktionary</a>{/if}{:else}<p>No offline definition available.</p>{/if}</div>
+ <div class="definition">{#if draft!==current}<span class="accepted-label">{current.toLowerCase()} · </span>{/if}{#if definition}<span class="part">{definition.pos}</span><p>{definition.text}</p>{#if definition.source==='wiktionary'}<a class="definition-source" href={'https://en.wiktionary.org/wiki/'+encodeURIComponent(current.toLowerCase())+'#English'} target="_blank" rel="noopener noreferrer">Wiktionary</a>{/if}{:else}<p>No offline definition available.</p>{/if}<button class="report-link" onclick={()=>openWordReport(current,REPORT_REASONS[2],session.puzzle.rules)}>Report word</button></div>
  <div class="game-meta"><span>{session.moves} {session.moves===1?'move':'moves'}{session.hints?' + '+session.hints+(session.hints===1?' hint':' hints'):''}</span><span>Goal <strong>{session.puzzle.reference+2}</strong></span>{#if trial}<span>{trial.solved} solved{trial.totalPoints===null?'':' · '+trial.totalPoints+' pts'}</span>{:else if session.mode==='endless'&&session.series?.played}<span>{session.series.points} pts</span>{/if}</div>
  <div class="game-actions"><button class="secondary" disabled={session.history.length<=1||session.duel} onclick={undo}>Undo</button><button class="primary submit" onclick={submit}>Submit word</button><button class="secondary" disabled={session.mode==='trial'||session.duel||(session.mode==='pass'&&match?.style==='speed')} onclick={hint}>Hint</button></div>
- <div class="feedback" role="status">{feedback||'Select a letter to change.'}</div>
+ <div class="feedback" role="status">{feedback||'Select a letter to change.'}{#if rejectionReason}<button class="report-link rejection-report" onclick={()=>openWordReport(draft,rejectionReason,session.puzzle.rules)}>{rejectionReason===REPORT_REASONS[0]?'Report missing word':'Report classification'}</button>{:else if suggestedReportWord}<button class="report-link rejection-report" onclick={()=>openWordReport(suggestedReportWord,REPORT_REASONS[3],session.puzzle.rules)}>Report suggested word</button>{/if}</div>
  {#if settings.keyboard}<div class="keyboard" aria-label="On-screen keyboard">{#each keyRows as row,i}<div class="key-row">{#if i===2}<button class="key wide" onclick={()=>{draft=current;cursor=0;feedback='';}} aria-label="Reset letters">↺</button>{/if}{#each row.split('') as k}<button class="key" aria-label={k} onclick={()=>typeLetter(k)}>{k.toLowerCase()}</button>{/each}{#if i===2}<button class="key wide" onclick={backspace} aria-label="Backspace">⌫</button>{/if}</div>{/each}</div>{/if}
  <div class="bottom-actions">{#if session.mode==='endless'}<button class="textbutton" onclick={skipEndless}>Skip puzzle</button>{:else if session.mode==='trial'}<button class="textbutton" onclick={skipTrial}>Skip (5s)</button>{/if}{#if session.mode!=='trial'}<button class="textbutton" onclick={giveUp}>{session.duel?'Concede':'Give up'}</button>{/if}</div>
  </section><aside class="history panel"><button class="history-toggle" onclick={()=>historyOpen=!historyOpen} aria-expanded={historyOpen}><span>Your route <small>{session.history.length} {session.history.length===1?'word':'words'}</small></span><span>{historyOpen?'−':'+'}</span></button>{#if historyOpen}<ol>{#each session.history as word,i}<li><span class="route-number">{i}</span><strong>{#each word.toLowerCase().split('') as letter,j}<span class:route-change={i>0&&word[j]!==session.history[i-1][j]}>{letter}</span>{/each}</strong></li>{/each}</ol>{/if}</aside></div>
@@ -289,6 +332,19 @@ function trialGroups(){const groups=new Map();for(const r of records.filter(r=>r
  <label class="toggle">Geographical names <input type="checkbox" checked={!!(settings.dictionaryRules&CATEGORY.GEO)} onchange={e=>changeDictionaryRule(CATEGORY.GEO,e.target.checked)}/></label>
  <label class="toggle">Profanity & vulgar words <input type="checkbox" checked={!!(settings.dictionaryRules&CATEGORY.VULGAR)} onchange={e=>changeDictionaryRule(CATEGORY.VULGAR,e.target.checked)}/></label>
  <p class="muted">Applies to new Endless and Pass &amp; Play sessions. Daily and Time Trial use fixed rules: slang on, places and profanity off. Identified discriminatory slurs, abbreviations, names and misspellings are excluded; classification is not exhaustive.</p><a class="textbutton" href="./data/DICTIONARY-SOURCES.txt" target="_blank" rel="noreferrer">Dictionary attribution ↗</a></section>
+ <section class="panel config"><h2>Word reports</h2><p class="muted">Flag missing or unsuitable words and incorrect definitions. Reports stay on this device until you choose to open Google Forms.</p><button class="secondary" onclick={()=>openWordReport()}>Report a word</button><button class="secondary" onclick={()=>{reportError='';navigate('reports');}}>Saved reports ({wordReports.length})</button></section>
+{:else if screen==='reports'}
+ <button class="back" onclick={()=>navigate('settings')}>← Settings</button><h1 class="page-title">Saved word reports</h1>
+ <section class="panel config"><p class="muted">{online?'Open a report in Google Forms, review the details and tap Submit. Then mark it submitted here.':'You are offline. Saved reports can be opened in Google Forms when you reconnect.'}</p>
+ <button class="secondary" onclick={()=>openWordReport()}>Report a word</button>
+ {#each wordReports as r (r.id)}
+  <article class="saved-report"><div class="report-summary"><strong>{r.word}</strong><small>{r.reason} · {r.version}</small></div>{#if r.note}<p>{r.note}</p>{/if}
+   <div class="report-actions">{#if online}<a class="secondary" href={reportFormUrl(r)} target="_blank" rel="noopener noreferrer">Open Google Form ↗</a>{:else}<button class="secondary" disabled>Offline</button>{/if}<button class="textbutton" disabled={reportBusy} onclick={()=>ask('Have you submitted this report in Google Forms?',()=>removeWordReport(r.id,true))}>Mark submitted</button><button class="textbutton danger" disabled={reportBusy} onclick={()=>requestRemoveReport(r.id)} aria-label={'Remove '+r.word+' report'}>Remove</button></div>
+  </article>
+ {:else}<p class="muted">No saved reports.</p>{/each}
+ {#if wordReports.length}<button class="secondary" onclick={exportWordReports}>Export reports (.json)</button>{/if}
+ {#if reportError}<p class="notice" role="alert">{reportError}</p>{/if}
+ </section>
 {:else if screen==='how'}
  <button class="back" onclick={menu}>← Home</button><h1 class="page-title">How to play</h1><section class="panel how"><h2>One letter. One move.</h2><p>Change one letter at a time until you reach the target. Every new word must exist in the dictionary.</p><div class="example">{#each ['pear','bear','boar','boat'] as w,i}<div>{#each w.split('') as c,j}<span class:example-change={i>0&&c!==['pear','bear','boar','boat'][i-1][j]}>{c}</span>{/each}</div>{/each}</div><p>Invalid words do not cost a move. Undo puts you back one step without refunding the move. Hints affect your rating.</p><h2>Beat the goal</h2><p>Reach the target using fewer moves than the goal for a stronger rating. Hints count towards the rating. Daily puzzles show the rating alone; Endless, Time Trial and Score Match award points for completed puzzles.</p>{#each [-3,-2,-1,0,1,2,3] as s}<div class="list-row"><span>{rating(s)}</span><strong>{pointsForScore(s)} {pointsForScore(s)===1?'point':'points'}</strong></div>{/each}<div class="list-row"><span>Unsolved or skipped</span><strong>0 points</strong></div><button class="primary" onclick={()=>abandonCurrent(()=>begin(data.pools[0].find(p=>p.id==='v1-tutorial'),'practice'))}>Try the tutorial →</button></section>
 {/if}
@@ -297,3 +353,26 @@ function trialGroups(){const groups=new Map();for(const r of records.filter(r=>r
 {#if saveError}<p class="notice" role="alert">{saveError}</p>{/if}
 </main>
 {#if pending}<div class="modal-backdrop" role="presentation"><div class="modal" role="dialog" aria-modal="true" aria-label="Confirm action"><h2>Are you sure?</h2><p>{confirmText}</p><div class="button-row"><button class="secondary" onclick={()=>resolveConfirm(false)}>Cancel</button><button class="primary" onclick={()=>resolveConfirm(true)}>Confirm</button></div></div></div>{/if}
+
+{#if reportEditor}
+ <dialog class="report-dialog" bind:this={reportDialog} onclose={reportDialogClosed} oncancel={e=>{if(reportBusy)e.preventDefault();}} aria-labelledby="report-title">
+  {#if reportSaved}
+   <h2 id="report-title">Report saved</h2><p class="report-intro"><strong>{reportSaved.word}</strong> · {reportSaved.reason}</p>
+   <p class="muted">{online?'Review and submit the pre-filled Google Form. Nothing has been sent yet.':'Saved offline. Open Saved reports in Settings when you reconnect.'}</p>
+   <div class="report-dialog-actions">{#if online}<a class="primary" href={reportFormUrl(reportSaved)} target="_blank" rel="noopener noreferrer" onclick={()=>reportOpened=true}>Open Google Form ↗</a>{/if}
+   {#if reportOpened}<button class="secondary" disabled={reportBusy} onclick={()=>removeWordReport(reportSaved.id,true)}>I've submitted it</button>{/if}<button class="secondary" disabled={reportBusy} onclick={closeWordReport}>Done</button></div>
+  {:else}
+   <h2 id="report-title">Report word</h2>
+   <form class="report-form" onsubmit={saveReport}>
+    <label class="field">Word <input bind:value={reportEditor.word} maxlength="8" pattern={'[A-Za-z]{3,8}'} required autocapitalize="none" autocomplete="off" spellcheck="false"/></label>
+    <label class="field">Report reason <select bind:value={reportEditor.reason}>{#each REPORT_REASONS as reason}<option value={reason}>{reason}</option>{/each}</select></label>
+    <label class="field">Additional details (optional) <textarea bind:value={reportEditor.note} maxlength={REPORT_NOTE_LIMIT} rows="3" placeholder="What should be corrected? Please avoid personal information."></textarea></label>
+    <p class="muted report-context">{reportEditor.version} · {reportEditor.settings}</p>
+    <p class="muted">Saved locally first. You can choose to submit it via Google Forms when online.</p>
+    {#if session?.mode==='trial'||session?.mode==='pass'&&match?.style==='speed'}<p class="muted">The game clock keeps running.</p>{/if}
+    <div class="button-row"><button type="button" class="secondary" disabled={reportBusy} onclick={closeWordReport}>Cancel</button><button type="submit" class="primary" disabled={reportBusy||!validReportWord(reportEditor.word)}>{reportBusy?'Saving…':'Save report'}</button></div>
+   </form>
+  {/if}
+  {#if reportError}<p class="notice" role="alert">{reportError}</p>{/if}
+ </dialog>
+{/if}
